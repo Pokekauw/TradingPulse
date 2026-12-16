@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-`npx tsc --noEmit` tjekker typerne. `npx tsx --test tests/*.test.ts` kører de 25 beregnings- og integrationstests, og `npm run build` genererer `dist/index.html`.
+Udviklingskommandoen starter Vite og det lokale Telegram-API på port 8787. Telegram vises som ikke konfigureret, indtil servermiljøet er sat op; almindelig chart- og paper-funktionalitet virker stadig. `npm run dev:web` starter kun frontend. `npx tsc --noEmit` tjekker typerne. `npx tsx --test tests/*.test.ts` kører beregnings- og integrationstests, og `npm run build` genererer `dist/index.html`.
 
 Datagrundlaget ligger i `src/data/`:
 
@@ -34,13 +34,31 @@ Limitordrer reserverer margin og fyldes, når kursen passerer prisen. Stop-loss,
 
 Gebyrer, funding og simulerede fyldninger er en tilnærmelse og ikke en garanti for faktiske resultater.
 
+## Telegram-notifikationer
+
+Under **Alarmer** kan man oprette et personligt forbindelseslink til [Dkview_bot](https://t.me/dkwiew_bot). Åbn linket, tryk **Start** i Telegram, og vend tilbage til TradePulse; forbindelsesstatus opdateres automatisk. Når en prisalarm udløses, sender TradePulse en Telegram-besked til den tilknyttede private chat. Forbindelsen kan afbrydes fra Alarmer eller med `/stop` i botten.
+
+Telegram-botten kræver et server-API. Bot-token må kun ligge som servermiljøvariabel — aldrig i `VITE_*`, browserkode, HTML eller Git. Konfigurér den Node-proces, der kører `server/telegram.mjs`, med:
+
+- `TELEGRAM_BOT_TOKEN` — bot-token som serverhemmelighed.
+- `TELEGRAM_BOT_USERNAME=dkwiew_bot`.
+- `TELEGRAM_WEBHOOK_URL=https://<dit-domæne>/api/telegram/webhook` — offentlig HTTPS-adresse, der routes til API-serveren.
+- `TELEGRAM_WEBHOOK_SECRET` — en separat tilfældig webhook-hemmelighed på 16–256 tegn (`A-Z`, `a-z`, `0-9`, `_` eller `-`), som Telegram bruger til at godkende webhook-kald.
+- Valgfrit: `TELEGRAM_API_HOST` (standard `127.0.0.1`), `TELEGRAM_API_PORT` (standard `8787`) og `TELEGRAM_STORE_PATH` (standard `.data/telegram-links.json`). Sørg for vedvarende lagring af `.data/` i produktion, hvis Telegram-forbindelser skal overleve genstart.
+
+Serveren sætter webhook op ved opstart. I produktion skal webhosten route `/api/telegram/*` til Node-serveren; `vite.config.ts` indeholder kun udviklingsproxyen. Forbindelseskoder udløber efter 10 minutter og bruges én gang. `/api/telegram/notify` tager kun client-ID og alarmdata og slår den tilknyttede chat op på serveren; chat-ID og bot-token sendes aldrig til browseren.
+
+Prisalarmer overvåges af den åbne TradePulse-session mod de live-kurser, browseren modtager. Hvis siden er lukket, overvåges priserne ikke på serveren, så der udløses ingen nye Telegram-alarmer. Webappen udsender ikke iPhone-push-notifikationer; når en alarm udløses i en aktiv session, kan Telegram levere beskeden som telefonnotifikation.
+
+Hvis et bot-token nogensinde er blevet delt offentligt eller i en samtale, så tilbagekald det via BotFather og konfigurér et nyt token udelukkende i serverens hemmelighedslager.
+
 ## Konto og månedsliga
 
 Under **Log ind** oprettes en lokal profil med brugernavn og kode. Koden hashes med SHA-256 og en tilfældig salt, men alt ligger i browserens lager. Det er ikke servergodkendelse, og koden bør ikke være et kodeord, man bruger andre steder.
 
 En ny sæson starter den 1. i hver måned efter dansk tid. Hver sæson har 100.000 kr. i papirpenge, som omregnes til USD med USD/DKK-kursen. Under Paper trading vælges Liga-kontoen; øvekontoen er adskilt. Ved månedsskiftet arkiveres den realiserede saldo under Historik, og en ny ligakonto oprettes automatisk.
 
-Der er ingen server eller automatisk synkronisering. For at konkurrere eksporterer hver deltager et liga-kort som JSON og deler filen; de andre importerer den. Kortet indeholder åbne positioner og handler, så andre kan se detaljerne. Importerede tal er selvrapporterede og kan ikke kontrolleres af browseren. Åbne positioner indgår ikke i den arkiverede slutformue ved månedsskiftet.
+Ligaen har ingen server eller automatisk synkronisering (Telegram-notifikations-API'et håndterer kun bot-tilknytning og beskeder). For at konkurrere eksporterer hver deltager et liga-kort som JSON og deler filen; de andre importerer den. Kortet indeholder åbne positioner og handler, så andre kan se detaljerne. Importerede tal er selvrapporterede og kan ikke kontrolleres af browseren. Åbne positioner indgår ikke i den arkiverede slutformue ved månedsskiftet.
 
 ## Indikatorer og Pine Script
 

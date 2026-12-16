@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Bell, BellRing, CheckCircle2, Plus, Search, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Bell, BellRing, CheckCircle2, ExternalLink, Link2, Plus, Search, Smartphone, Trash2, Unlink, X } from 'lucide-react';
 import { marketTypeLabel, parseMarketId, type MarketInfo, type Ticker24h } from '../lib/aster';
 import { formatPrice, formatPriceSmart } from '../lib/format';
+import { createTelegramConnectLink, disconnectTelegram, getTelegramStatus, TELEGRAM_BOT_URL, type TelegramConnectLink, type TelegramStatus } from '../lib/telegram';
 import { cn } from '../utils/cn';
 import Token from './Token';
 
@@ -12,6 +13,14 @@ export interface PriceAlert {
   condition: 'above' | 'below';
   triggered: boolean;
   createdAt: number;
+}
+
+function telegramErrorText(error: unknown, fallback: string): string {
+  const message = error instanceof Error ? error.message : '';
+  if (message === 'not_configured') return 'Telegram-notifikationer er ikke konfigureret på serveren endnu.';
+  if (message === 'too_many_requests') return 'Der er oprettet for mange forbindelseslinks. Vent lidt, og prøv igen.';
+  if (message.toLowerCase().includes('fetch')) return 'Telegram-tjenesten er ikke tilgængelig lige nu.';
+  return message || fallback;
 }
 
 interface AlertsPanelProps {
@@ -44,6 +53,63 @@ export default function AlertsPanel({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [price, setPrice] = useState('');
   const [condition, setCondition] = useState<'above' | 'below'>('above');
+  const [telegram, setTelegram] = useState<TelegramStatus & { loading: boolean; error: string | null }>({
+    configured: false, connected: false, botUsername: 'dkwiew_bot', loading: true, error: null,
+  });
+  const [telegramLink, setTelegramLink] = useState<TelegramConnectLink | null>(null);
+  const [telegramBusy, setTelegramBusy] = useState(false);
+  const [telegramActionError, setTelegramActionError] = useState<string | null>(null);
+
+  const refreshTelegram = useCallback(async () => {
+    try {
+      const status = await getTelegramStatus();
+      setTelegram({ ...status, loading: false, error: null });
+      if (status.connected) {
+        setTelegramLink(null);
+        setTelegramActionError(null);
+      }
+    } catch (error) {
+      setTelegram(prev => ({
+        ...prev,
+        loading: false,
+        error: telegramErrorText(error, 'Telegram-status kunne ikke hentes.'),
+      }));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    void refreshTelegram();
+    const timer = window.setInterval(() => void refreshTelegram(), 4000);
+    return () => window.clearInterval(timer);
+  }, [open, refreshTelegram]);
+
+  const connectTelegram = async () => {
+    setTelegramBusy(true);
+    setTelegramActionError(null);
+    try {
+      setTelegramLink(await createTelegramConnectLink());
+    } catch (error) {
+      setTelegramActionError(telegramErrorText(error, 'Forbindelseslinket kunne ikke oprettes.'));
+    } finally {
+      setTelegramBusy(false);
+    }
+  };
+
+  const unlinkTelegram = async () => {
+    setTelegramBusy(true);
+    setTelegramActionError(null);
+    try {
+      await disconnectTelegram();
+      setTelegramLink(null);
+      await refreshTelegram();
+      setTelegramActionError('Telegram-forbindelsen er afbrudt.');
+    } catch (error) {
+      setTelegramActionError(telegramErrorText(error, 'Telegram-forbindelsen kunne ikke afbrydes.'));
+    } finally {
+      setTelegramBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (open) {
@@ -241,6 +307,65 @@ export default function AlertsPanel({
             </button>
           </div>
 
+          <section className="mt-3 rounded-xl border border-[#2a3346] bg-[#151b28] p-3.5" aria-label="Telegram-notifikationer">
+            <div className="mb-2 flex items-center gap-2">
+              <Smartphone className="h-4 w-4 text-[#2aabee]" />
+              <strong className="text-xs font-semibold text-[#e8eaf0]">Notifikationer på telefonen</strong>
+              {telegram.connected && <span className="ml-auto rounded-full bg-[#16c784]/10 px-2 py-0.5 text-[10px] font-medium text-[#16c784]">Forbundet</span>}
+            </div>
+            <p className="text-[11px] leading-relaxed text-[#9aa5b8]">
+              TradePulse er en webapp og sender ikke iPhone-push. Til telefonen kan du knytte Telegram til og få en besked, når en alarm udløses. Alarmovervågningen kræver, at TradePulse er åben og modtager live-kurser.
+            </p>
+
+            {telegram.loading ? (
+              <p className="mt-2 text-[11px] text-[#6f7a90]">Tjekker Telegram-forbindelse…</p>
+            ) : telegram.error ? (
+              <div className="mt-2 grid gap-2">
+                <p className="text-[11px] text-[#f0b90b]">{telegram.error}. Prøv igen, eller åbn botten direkte.</p>
+                <a href={TELEGRAM_BOT_URL} target="_blank" rel="noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 text-[11px] text-[#8fd5ff] hover:underline">
+                  <ExternalLink className="h-3 w-3" /> Åbn Dkview_bot
+                </a>
+              </div>
+            ) : telegram.connected ? (
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <span className="text-[11px] text-[#a8b3c5]">Tilknyttet @{telegram.botUsername}</span>
+                <button type="button" disabled={telegramBusy} onClick={() => void unlinkTelegram()}
+                  className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-[#394354] px-2.5 py-1.5 text-[11px] text-[#c8d1df] hover:bg-[#202735] disabled:opacity-50">
+                  <Unlink className="h-3 w-3" /> Afbryd
+                </button>
+              </div>
+            ) : (
+              <div className="mt-3 grid gap-2">
+                {telegram.configured ? (
+                  <>
+                    <button type="button" disabled={telegramBusy} onClick={() => void connectTelegram()}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#2aabee] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#229bd8] disabled:cursor-wait disabled:opacity-60">
+                      <Link2 className="h-3.5 w-3.5" />
+                      {telegramBusy ? 'Opretter link…' : telegramLink ? 'Opret nyt forbindelseslink' : 'Tilknyt Telegram'}
+                    </button>
+                    {telegramLink && (
+                      <a href={telegramLink.url} target="_blank" rel="noreferrer"
+                        className="inline-flex items-center justify-center gap-2 rounded-md border border-[#2aabee]/40 bg-[#2aabee]/10 px-3 py-2 text-xs font-semibold text-[#8fd5ff] hover:bg-[#2aabee]/20">
+                        <ExternalLink className="h-3.5 w-3.5" /> Åbn Telegram og tryk Start
+                      </a>
+                    )}
+                    {telegramLink && <p className="text-[10.5px] leading-relaxed text-[#6f7a90]">Linket er personligt og udløber efter 10 minutter. Status opdateres automatisk, når botten er startet.</p>}
+                  </>
+                ) : (
+                  <p className="rounded-md border border-[#f0b90b]/20 bg-[#f0b90b]/5 px-2.5 py-2 text-[10.5px] leading-relaxed text-[#d4bf83]">
+                    Telegram-forbindelse er ikke sat op på serveren endnu. Bot-token skal kun ligge som serverside-hemmelighed — aldrig i browseren.
+                  </p>
+                )}
+                <a href={TELEGRAM_BOT_URL} target="_blank" rel="noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 text-[11px] text-[#8fd5ff] hover:underline">
+                  <ExternalLink className="h-3 w-3" /> Åbn Dkview_bot (@{telegram.botUsername || 'dkwiew_bot'})
+                </a>
+              </div>
+            )}
+            {telegramActionError && <p className="mt-2 text-[10.5px] text-[#ff7c8b]">{telegramActionError}</p>}
+          </section>
+
           <p className="mb-2 mt-5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8a93a6]">
             Aktive ({active.length})
           </p>
@@ -331,7 +456,7 @@ export default function AlertsPanel({
         </div>
 
         <p className="border-t border-[#1e2533] px-4 py-3 text-[11px] leading-relaxed text-[#5f6b80]">
-          Alarmer tjekkes mod live-priser fra Aster DEX (Spot &amp; Futures). Hold fanen åben for notifikationer.
+          Prisalarmer evalueres i den åbne TradePulse-session mod live-kurser. Telegram leverer telefonbeskeden, når alarmen udløses; webappen kan ikke sende iPhone-push selv.
         </p>
       </aside>
     </>

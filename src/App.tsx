@@ -18,12 +18,15 @@ import { DEFAULT_MARKET, parseMarketId, type Kline, type Ticker24h } from './lib
 import type { DrawingTool } from './lib/drawings';
 import { DEFAULT_HEATMAP_SETTINGS } from './lib/heatmap';
 import { formatPrice, formatPriceSmart } from './lib/format';
+import { DEFAULT_CANDLE_COLORS, normalizeCandleColors, type CandleColors } from './lib/chartSettings';
 import { usePreference } from './lib/storage';
 import { asOf, dateTime } from './lib/cache';
+import { sendTelegramAlert } from './lib/telegram';
 import { INDICATOR_DEFAULTS, type IndicatorKey, type IndicatorSettings } from './lib/technicals';
 import type { PineChart } from './lib/pine';
 import { currentUserId, endSession, listUsers, type User } from './lib/auth';
 import * as league from './lib/league';
+import * as paper from './lib/paper';
 import { useUniverse } from './hooks/useUniverse';
 import { usePaper } from './hooks/usePaper';
 import { usePineBot, type BotAccountApi } from './hooks/usePineBot';
@@ -40,6 +43,8 @@ export default function App() {
   const [selectedId, setSelectedId] = usePreference('tradepulse-selected-v1', DEFAULT_MARKET.id);
   const [interval, changeInterval] = usePreference('tradepulse-interval', '5m');
   const [chartType, setChartType] = useState<ChartType>('candles');
+  const [savedCandleColors, setCandleColors] = usePreference<CandleColors>('tradepulse-candle-colors-v1', DEFAULT_CANDLE_COLORS);
+  const candleColors = useMemo(() => normalizeCandleColors(savedCandleColors), [savedCandleColors]);
   const [volume, setVolume] = usePreference('tradepulse-volume', true);
   const [heatmap, setHeatmap] = usePreference('tradepulse-heatmap-v1', DEFAULT_HEATMAP_SETTINGS);
   const [indicators, setIndicators] = usePreference<IndicatorSettings>('tradepulse-indicators-v1', INDICATOR_DEFAULTS);
@@ -118,6 +123,17 @@ export default function App() {
       } catch {
         /* In-app-notifikationer virker uden systemtilladelse. */
       }
+      const parsed = parseMarketId(a.marketId);
+      void sendTelegramAlert({
+        symbol: m?.base ?? parsed.symbol,
+        quote: m?.quote,
+        marketType: m?.marketType ?? parsed.marketType,
+        condition: a.condition,
+        price: a.price,
+        currentPrice: live?.close ?? a.price,
+      }).catch(() => {
+        notify('Telegram-besked kunne ikke sendes', 'Alarmen er registreret i TradePulse. Kontrollér Telegram-forbindelsen under Alarmer.');
+      });
     }
   }
 
@@ -341,6 +357,8 @@ export default function App() {
             setInterval={changeInterval}
             type={chartType}
             changeType={setChartType}
+            candleColors={candleColors}
+            onChangeCandleColors={colors => setCandleColors(normalizeCandleColors(colors))}
             volume={volume}
             toggleVolume={() => setVolume(v => !v)}
             heatmap={heatmap}
@@ -360,6 +378,7 @@ export default function App() {
             market={market}
             interval={effectiveInterval}
             chartType={chartType}
+            candleColors={candleColors}
             showVolume={volume}
             heatmap={heatmap}
             openInterestUsd={openInterestUsd}
@@ -380,12 +399,17 @@ export default function App() {
             }}
             onUpdatePositionStops={(positionId, sl, tp) => {
               const pos = activePaper.account.positions.find(p => p.id === positionId);
-              if (pos && pos.liq !== null && sl !== null && (pos.side === 'long' ? sl <= pos.liq : sl >= pos.liq)) {
-                notify('Ugyldig stop-loss', `Stop-loss skal ligge før likvideringsprisen (${formatPrice(pos.liq, pos.decimals)}).`);
+              if (!pos || pos.closing) {
+                notify('Position ikke længere åben', 'Kun positioner, der ikke er ved at lukke, kan få ændret SL/TP.');
+                return;
+              }
+              const error = paper.validateStops(pos, sl, tp);
+              if (error) {
+                notify('Ugyldige SL/TP-niveauer', error);
                 return;
               }
               activePaper.updateStops(positionId, sl, tp);
-              notify('Position opdateret', `SL/TP opdateret på ${market.base}/${market.quote}.`);
+              notify('Position opdateret', `SL/TP opdateret på ${pos.base}/${pos.quote}.`);
             }}
             onQuickAlert={(price) => {
               const ref = ticker?.close ?? premium?.markPrice ?? price;
@@ -515,6 +539,7 @@ export default function App() {
         onMarket={activePaper.placeMarket}
         onLimit={activePaper.placeLimit}
         onClosePosition={activePaper.closeManual}
+        onUpdateStops={activePaper.updateStops}
         onCancelOrder={activePaper.cancelOrder}
         onReset={practice.resetAccount}
         onFees={activePaper.setFees}

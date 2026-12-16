@@ -534,16 +534,32 @@ function finishClose(
   };
 }
 
-/** Justerer stop-loss og take-profit på en åben position (bruges af Pine-botten). */
+/** Validerer SL/TP i forhold til positionens retning og likvideringspris. */
+export function validateStops(p: Position, sl: number | null, tp: number | null): string | null {
+  if (sl !== null && (!Number.isFinite(sl) || sl <= 0)) return 'Stop-loss skal være en pris over 0.';
+  if (tp !== null && (!Number.isFinite(tp) || tp <= 0)) return 'Take-profit skal være en pris over 0.';
+  if (sl !== null && (p.side === 'long' ? sl >= p.entry : sl <= p.entry)) {
+    return 'Stop-loss skal ligge på den tabende side af indgangen.';
+  }
+  if (tp !== null && (p.side === 'long' ? tp <= p.entry : tp >= p.entry)) {
+    return 'Take-profit skal ligge på den vindende side af indgangen.';
+  }
+  if (sl !== null && p.liq !== null && (p.side === 'long' ? sl <= p.liq : sl >= p.liq)) {
+    return 'Stop-loss skal ligge før likvideringsprisen.';
+  }
+  return null;
+}
+
+/** Justerer stop-loss og take-profit på en åben position (bruges af brugerfladen og Pine-botten). */
 export function updateStops(acc: Account, id: string, sl: number | null, tp: number | null): Account {
+  const target = acc.positions.find(p => p.id === id);
+  if (!target || target.closing || validateStops(target, sl, tp)) return acc;
   let changed = false;
   const positions = acc.positions.map(p => {
     if (p.id !== id) return p;
-    const nextSl = sl !== null && Number.isFinite(sl) && sl > 0 ? sl : null;
-    const nextTp = tp !== null && Number.isFinite(tp) && tp > 0 ? tp : null;
-    if (nextSl === p.sl && nextTp === p.tp) return p;
+    if (sl === p.sl && tp === p.tp) return p;
     changed = true;
-    return { ...p, sl: nextSl, tp: nextTp };
+    return { ...p, sl, tp };
   });
   return changed ? { ...acc, positions } : acc;
 }

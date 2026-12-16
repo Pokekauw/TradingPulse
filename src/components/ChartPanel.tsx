@@ -21,6 +21,7 @@ import {
   type MarketInfo,
 } from '../lib/aster';
 import {
+  DEFAULT_POSITION_OPACITY,
   DRAWING_COLORS,
   applyHandleDrag,
   createDrawingId,
@@ -51,6 +52,7 @@ import {
 } from '../lib/heatmap';
 import { formatChange, formatPrice, formatUsdShort, intervalToSeconds } from '../lib/format';
 import { dateTime, getChartCache } from '../lib/cache';
+import { DEFAULT_CANDLE_COLORS, type CandleColors } from '../lib/chartSettings';
 import { save } from '../lib/storage';
 import IndicatorPane from './IndicatorPane';
 import ChartContextMenu, { type ChartMenuState, type QuickTradeDraft } from './ChartContextMenu';
@@ -66,6 +68,7 @@ interface ChartPanelProps {
   market: MarketInfo;
   interval: string;
   chartType: ChartType;
+  candleColors: CandleColors;
   showVolume: boolean;
   heatmap: HeatmapSettings;
   openInterestUsd: number | null;
@@ -143,9 +146,24 @@ export interface ChartCommands {
   toggleReplay: () => void;
 }
 
-const UP = '#ffffff';
-const DOWN = '#a855f7';
-const volColor = (bar: Kline) => bar.close >= bar.open ? 'rgba(255,255,255,.34)' : 'rgba(168,85,247,.5)';
+function colorWithAlpha(color: string, alpha: number): string {
+  const raw = color.startsWith('#') ? color.slice(1) : '';
+  const normalized = /^[0-9a-f]{6}$/i.test(raw)
+    ? raw
+    : /^[0-9a-f]{3}$/i.test(raw)
+      ? raw.split('').map(char => `${char}${char}`).join('')
+      : DEFAULT_CANDLE_COLORS.up.slice(1);
+  const value = Number.parseInt(normalized, 16);
+  const red = (value >> 16) & 255;
+  const green = (value >> 8) & 255;
+  const blue = value & 255;
+  return `rgba(${red},${green},${blue},${alpha})`;
+}
+
+const volColor = (bar: Kline, colors: CandleColors) => colorWithAlpha(
+  bar.close >= bar.open ? colors.up : colors.down,
+  bar.close >= bar.open ? 0.34 : 0.5,
+);
 
 interface TextEditorState {
   x: number;
@@ -159,6 +177,7 @@ export default function ChartPanel({
   market,
   interval,
   chartType,
+  candleColors,
   showVolume,
   heatmap,
   openInterestUsd,
@@ -284,6 +303,7 @@ export default function ChartPanel({
     market,
     interval,
     chartType,
+    candleColors,
     showVolume,
     heatmap,
     activeTool,
@@ -302,6 +322,7 @@ export default function ChartPanel({
     market,
     interval,
     chartType,
+    candleColors,
     showVolume,
     heatmap,
     activeTool,
@@ -715,7 +736,7 @@ export default function ChartPanel({
   const buildSeries = useCallback((preserveRange = true) => {
     const chart = chartRef.current;
     if (!chart) return;
-    const { chartType: ct, showVolume: vol, market: mk } = propsRef.current;
+    const { chartType: ct, candleColors: colors, showVolume: vol, market: mk } = propsRef.current;
     const data = candlesRef.current;
     const shouldReset = !preserveRange || needsResetRef.current;
     const range = shouldReset ? null : chart.timeScale().getVisibleLogicalRange();
@@ -740,10 +761,10 @@ export default function ChartPanel({
 
     if (ct === 'candles') {
       mainSeriesRef.current = chart.addSeries(CandlestickSeries, {
-        upColor: UP,
-        downColor: DOWN,
-        wickUpColor: UP,
-        wickDownColor: DOWN,
+        upColor: colors.up,
+        downColor: colors.down,
+        wickUpColor: colors.up,
+        wickDownColor: colors.down,
         borderVisible: false,
         priceFormat,
       });
@@ -786,7 +807,7 @@ export default function ChartPanel({
         data.map((c) => ({
           time: c.time as UTCTimestamp,
           value: c.volume,
-          color: volColor(c),
+          color: volColor(c, colors),
         })),
       );
     }
@@ -1004,7 +1025,7 @@ export default function ChartPanel({
         } else if (main) {
           (main as ISeriesApi<'Line'> | ISeriesApi<'Area'>).update({ time, value: k.close });
         }
-        volumeSeriesRef.current?.update({ time, value: k.volume, color: volColor(k) });
+        volumeSeriesRef.current?.update({ time, value: k.volume, color: volColor(k, propsRef.current.candleColors) });
         setLegend(k);
         setCandleVersion(v => v + 1);
         setIndTick(t => t + 1);
@@ -1048,7 +1069,7 @@ export default function ChartPanel({
       } else if (main) {
         (main as ISeriesApi<'Line'> | ISeriesApi<'Area'>).update({ time, value: k.close });
       }
-      volumeSeriesRef.current?.update({ time, value: k.volume, color: volColor(k) });
+      volumeSeriesRef.current?.update({ time, value: k.volume, color: volColor(k, propsRef.current.candleColors) });
       if (!hoveredBar.current || hoveredBar.current === k.time) setLegend(k);
       if (newBar || closed) {
         setCandleVersion(v => v + 1);
@@ -1497,7 +1518,7 @@ export default function ChartPanel({
   // Genopbyg serier ved chartType / showVolume-skift (bevar zoom, medmindre nyt asset er på vej)
   useEffect(() => {
     if (candlesRef.current.length > 0 && !needsResetRef.current) buildSeries(true);
-  }, [chartType, showVolume, buildSeries]);
+  }, [chartType, candleColors, showVolume, buildSeries]);
 
   // ─── Heatmap: Live likvidationer (forceOrder WS) ───────────────────────────
   useEffect(() => {
@@ -2091,7 +2112,7 @@ export default function ChartPanel({
       {legend && !loading && (
         <div className="chart-legend">
           {!selectedDrawing && (
-            <div className="ohlc" style={{ color: legendUp ? UP : DOWN }}>
+            <div className="ohlc" style={{ color: legendUp ? candleColors.up : candleColors.down }}>
               <span><b>O</b> {formatPrice(legend.open, decimals)}</span>
               <span><b>H</b> {formatPrice(legend.high, decimals)}</span>
               <span><b>L</b> {formatPrice(legend.low, decimals)}</span>
@@ -2150,6 +2171,22 @@ export default function ChartPanel({
           onPointerDown={(e) => e.stopPropagation()}
           className="absolute left-1/2 top-2.5 z-20 flex -translate-x-1/2 items-center gap-1 rounded-lg border border-[#2a3346] bg-[#131824]/95 px-2 py-1 shadow-xl backdrop-blur-sm"
         >
+          {(selectedDrawing.type === 'long' || selectedDrawing.type === 'short') && (
+            <label className="position-opacity-control" htmlFor={`position-opacity-${selectedDrawing.id}`}>
+              <span>Gennemsigtighed</span>
+              <input
+                id={`position-opacity-${selectedDrawing.id}`}
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                value={100 - Math.round(Math.max(0, Math.min(1, selectedDrawing.fillOpacity ?? DEFAULT_POSITION_OPACITY)) * 100)}
+                onChange={e => updateSelected({ fillOpacity: (100 - Number(e.target.value)) / 100 })}
+                aria-label="Gennemsigtighed for Long/Short-boks"
+              />
+              <b>{100 - Math.round(Math.max(0, Math.min(1, selectedDrawing.fillOpacity ?? DEFAULT_POSITION_OPACITY)) * 100)}%</b>
+            </label>
+          )}
           {selectedDrawing.type !== 'long' && selectedDrawing.type !== 'short' && selectedDrawing.type !== 'fib' && (
             <>
               <div className="flex items-center gap-1 pr-1">
