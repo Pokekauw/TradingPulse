@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChartArea, ChartCandlestick, ChartNoAxesColumn, ChartSpline, Check, ChevronDown, History, Maximize, Minimize, Palette, RotateCcw } from 'lucide-react';
+import { ArrowLeftRight, ChartArea, ChartCandlestick, ChartNoAxesColumn, ChartSpline, Check, ChevronDown, History, Maximize, Minimize, Palette, RotateCcw } from 'lucide-react';
 import type { MarketType } from '../lib/aster';
 import type { HeatmapSettings } from '../lib/heatmap';
 import type { IndicatorKey, IndicatorSettings } from '../lib/technicals';
@@ -25,6 +25,8 @@ interface Props {
   onChangeCandleColors: (colors: CandleColors) => void;
   volume: boolean;
   toggleVolume: () => void;
+  showTradeMarkers: boolean;
+  toggleTradeMarkers: () => void;
   heatmap: HeatmapSettings;
   changeHeatmap: (value: HeatmapSettings) => void;
   marketType: MarketType;
@@ -40,7 +42,7 @@ interface Props {
 }
 
 export default function ChartToolbar(props: Props) {
-  const { intervals, interval, setInterval, type, changeType, candleColors, onChangeCandleColors, volume, toggleVolume, heatmap, changeHeatmap, marketType,
+  const { intervals, interval, setInterval, type, changeType, candleColors, onChangeCandleColors, volume, toggleVolume, showTradeMarkers, toggleTradeMarkers, heatmap, changeHeatmap, marketType,
     heatmapSupported, reset, focus, toggleFocus, indicators, onToggleIndicator, onClearIndicators, replayActive, onToggleReplay } = props;
   const [menu, setMenu] = useState(false);
   const [candleColorsOpen, setCandleColorsOpen] = useState(false);
@@ -121,6 +123,13 @@ export default function ChartToolbar(props: Props) {
           <button className="layer-button" aria-pressed={volume} onClick={toggleVolume} title="Vis/skjul handelsvolumen">
             <ChartNoAxesColumn size={17} strokeWidth={2.5} />
             Volumen
+          </button>
+        </div>
+        <div className={cn('layer-control', showTradeMarkers && 'is-active')}>
+          <button className="layer-button" aria-pressed={showTradeMarkers} onClick={toggleTradeMarkers}
+            title="Vis/skjul dine handler på grafen: grøn pil under long, rød pil over short">
+            <ArrowLeftRight size={17} strokeWidth={2.5} />
+            Handler
           </button>
         </div>
         {type === 'candles' && (

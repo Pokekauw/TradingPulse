@@ -58,7 +58,40 @@ Under **Log ind** oprettes en lokal profil med brugernavn og kode. Koden hashes 
 
 En ny sæson starter den 1. i hver måned efter dansk tid. Hver sæson har 100.000 kr. i papirpenge, som omregnes til USD med USD/DKK-kursen. Under Paper trading vælges Liga-kontoen; øvekontoen er adskilt. Ved månedsskiftet arkiveres den realiserede saldo under Historik, og en ny ligakonto oprettes automatisk.
 
-Ligaen har ingen server eller automatisk synkronisering (Telegram-notifikations-API'et håndterer kun bot-tilknytning og beskeder). For at konkurrere eksporterer hver deltager et liga-kort som JSON og deler filen; de andre importerer den. Kortet indeholder åbne positioner og handler, så andre kan se detaljerne. Importerede tal er selvrapporterede og kan ikke kontrolleres af browseren. Åbne positioner indgår ikke i den arkiverede slutformue ved månedsskiftet.
+Når du er logget ind, publiceres dit liga-kort automatisk til Firebase (se nedenfor), så de andre deltagere ser din formue, dine åbne positioner og dine handler live — og omvendt. Kortet kan stadig eksporteres som JSON og importeres manuelt, hvis man ikke vil eller kan bruge Firebase. Importerede og delte tal er selvrapporterede og kan ikke kontrolleres af browseren. Åbne positioner indgår ikke i den arkiverede slutformue ved månedsskiftet.
+
+## Handler på grafen
+
+Dine egne handler vises som pile på grafen for det marked, du ser:
+
+- **Long-indgang**: grøn pil **under** indgangsprisen.
+- **Short-indgang**: rød pil **over** indgangsprisen.
+- **Lukning**: en mindre hul pil på den modsatte side, grøn ved gevinst og rød ved tab.
+
+Pilene gælder både åbne positioner og afsluttede handler i den aktive konto (Liga-kontoen, når du handler i ligaen). Knapen **Handler** i chartværktøjsbjælken skruer visningen til og fra, og indstillingen huskes.
+
+## Firebase-deling af liga-trades
+
+`src/lib/firebase.ts` indeholder web-konfigurationen for projektet `tradingpulse-ffdf3`, og `src/lib/cloud.ts` læser og skriver liga-kort i **Cloud Firestore**:
+
+- Dit kort skrives til dokumentet `leagueCards/{sæson}:{bruger-id}` med `season`, `username`, formue, åbne positioner og de seneste 200 handler. Det publiceres ca. 1,2 s efter en ny handel/lukning og ellers hvert minut (formue).
+- Alle abonnerer med en forespørgsel på `season`, så stilling og handelsliste i **Konto & Liga** opdateres live. Feltet `updatedAt` bruges ikke til forespørgslen, så der kræves ingen sammensat index.
+- Kort valideres med `sanitizeCard` før visning; ukendte og ugyldige felter kasseres.
+
+Firestore skal tillade læsning og skrivning af `leagueCards`. Medlemmernes egne dokumenter skrives uden login, så reglerne skal være åbne for denne samling, f.eks.:
+
+```
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /leagueCards/{doc} {
+      allow read, write: if true;
+    }
+  }
+}
+```
+
+Dataene er selvrapporterede papirhandler — åbne regler er acceptable her, men de må ikke udvides til andre samlinger. Fejler reglerne eller netværket, vises en fejlbesked i Liga-fanen, og appen fortsætter med lokal lagring og manuel kortudveksling.
 
 ## Indikatorer og Pine Script
 
