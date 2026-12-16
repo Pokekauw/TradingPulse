@@ -1,0 +1,100 @@
+# TradePulse
+
+Personlig markedsterminal. Aster DEX er primærkilde for krypto og tokeniserede aktiver og for al handel i papir. Aktier og valuta kommer fra TradingView Scanner. Appen sender aldrig rigtige ordrer.
+
+## Kør lokalt
+
+```sh
+npm install
+npm run dev
+```
+
+`npx tsc --noEmit` tjekker typerne. `npx tsx --test tests/*.test.ts` kører de 25 beregnings- og integrationstests, og `npm run build` genererer `dist/index.html`.
+
+Datagrundlaget ligger i `src/data/`:
+
+- `npx tsx scripts/snapshot.ts` opdaterer Aster-kurser, funding, Fear & Greed, CoinGecko-ranglisten og ETF-rapporterne.
+- `node scripts/make-markets.mjs` opdaterer kataloget med aktier og valuta samt dagskurser fra TradingView Scanner og Yahoo Finance.
+
+Appen henter selv aktuelle data ved åbning. Hvis en kilde er utilgængelig, er gemte data kun til visning, aldrig grundlag for nye signaler eller handler.
+
+## Markeder uden dubletter
+
+Aster bidrager med perpetuals og spot (krypto og tokeniserede aktier). Hertil kommer eksterne aktier fra USA, Tyskland, Frankrig, Holland, Sverige, Danmark, Norge og Finland samt valutapar mod USD. Valutakurser og aktier i fremmed valuta omregnes til USD; USD/DKK hentes fra ECB via Frankfurter.
+
+Hvert aktiv har en fælles nøgle (f.eks. `stock:NOVO-B` eller `crypto:BTC`). Watchlist og markedsmenuen viser som standard kun den notering af aktivet, der har størst 24-timers omsætning. Under markedsmenuen kan alle noteringer vises, tydeligt markeret som dubletter. Når man søger efter et aktiv, finder søgningen også dubletter, så den mest likvide altid kan vælges.
+
+Aktier og valuta har dagskurser i det medfølgende datasæt (kun 1d og 1w i grafen); seneste kurs opdateres live fra TradingView Scanner cirka hvert ottende sekund og kan være forsinket. Der er ingen historisk intradagdata for disse markeder, og heatmap (likvidationer) og funding er kun tilgængelige for Aster-futures.
+
+## Paper trading
+
+Knappen **Paper trading** åbner et panel til højre. Øvekontoen har sin egen startkapital og sine egne gebyrer. For krypto og tokeniserede aktiver fyldes markedsordrer mod Asters ordrebog niveau for niveau med slippage. For eksterne aktier og valuta bruges den aktuelle bid/ask med et lille spreadtillæg, da der ikke findes en Aster-ordrebog.
+
+Limitordrer reserverer margin og fyldes, når kursen passerer prisen. Stop-loss, take-profit og likvidering følger bid/ask og markpris, og funding betales på afregningstidspunkterne. Gearing kan vælges op til 100x for Aster-futures. Likvideringsprisen beregnes isoleret ud fra markedets vedligeholdelsesmargin. Den maksimale gearing pr. marked kan ikke læses offentligt, så en ordre, der ville blive likvideret ved åbning, afvises.
+
+Gebyrer, funding og simulerede fyldninger er en tilnærmelse og ikke en garanti for faktiske resultater.
+
+## Konto og månedsliga
+
+Under **Log ind** oprettes en lokal profil med brugernavn og kode. Koden hashes med SHA-256 og en tilfældig salt, men alt ligger i browserens lager. Det er ikke servergodkendelse, og koden bør ikke være et kodeord, man bruger andre steder.
+
+En ny sæson starter den 1. i hver måned efter dansk tid. Hver sæson har 100.000 kr. i papirpenge, som omregnes til USD med USD/DKK-kursen. Under Paper trading vælges Liga-kontoen; øvekontoen er adskilt. Ved månedsskiftet arkiveres den realiserede saldo under Historik, og en ny ligakonto oprettes automatisk.
+
+Der er ingen server eller automatisk synkronisering. For at konkurrere eksporterer hver deltager et liga-kort som JSON og deler filen; de andre importerer den. Kortet indeholder åbne positioner og handler, så andre kan se detaljerne. Importerede tal er selvrapporterede og kan ikke kontrolleres af browseren. Åbne positioner indgår ikke i den arkiverede slutformue ved månedsskiftet.
+
+## Indikatorer og Pine Script
+
+Under **Indikatorer** vælges Bollinger Bands, VWAP, Supertrend og Volumenprofil på hovedgrafen samt RSI, MACD, Stokastisk, Market Cipher B og Taker-volumen i egne paner. Market Cipher B er en tilnærmelse med WaveTrend og MFI, fordi den originale formel er proprietær.
+
+Pine Script-fanen accepterer en delmængde af Pine v5:
+
+- Understøttet: globale linjer med `=`, `:=` og `var`, ternær `?:`, historik `[n]`, `ta.sma/ema/wma/rsi/stdev/atr/highest/lowest/change/crossover/crossunder`, `math.*`, `nz`, `na`, `plot`, `hline`, `input.*` og `color.*`, samt `strategy.entry/close/exit` med `when`, `stop` og `limit`.
+- Ikke understøttet: `if`, `for`, `while`, egne funktioner, arrays, matrices, objekter, tuples, `request.security` og avancerede `ta.*`-funktioner. Fejl vises med linjenummer.
+
+Indikatorer tegnes på grafen. Strategier backtestes på de viste candles med én position ad gangen, indgange ved næste bars åbning og stop/limit på barrens high/low. Resultatet er uden gebyrer, funding og slippage. Egne scripts gemmes i browseren.
+
+## Heatmap og højrekliksmenu
+
+**Heatmap** på futures viser udelukkende estimerede likvidationszoner (ingen ordrebog), kalibreret mod live Open Interest. Aktive zoner tegnes i cyan/grøn/gul, mens zoner som prisen allerede har ramt til venstre på grafen tegnes i rød, så tabte positioner er lette at skelne.
+
+**Højreklik på grafen** åbner en genvejsmenu i TradingView-stil med hurtig paper-handel (limit ved klikket pris eller marked), SL/TP for åben position, prisalarm, vandret linje, kopiér pris, håndtering/rydning af tegninger, nulstilling af grafvisning, start af Replay fra det klikkede sted samt skift af volumen, heatmap, indikatorer og fokusvisning.
+
+## Replay
+
+Knappen **Replay** i værktøjslinjen under grafen sætter grafen i historisk afspilningstilstand. Replay henter først op til 12.000 barer af den valgte timeframe fra Aster og viser hele den hentede historik. I vælgetilstanden kan du trykke **Hent ældre historik** for at hente endnu ældre barer bagud i tid, så dybden ikke er begrænset til de første 12.000. Knappen bliver ved med at hente, indtil Aster ikke har mere historik for markedet. Herefter vælger du startpunkt ved at **klikke på en lysestage i grafen**: alt til højre for den skjules, og afspilningen står klar ved det valgte punkt. Du kan rulle og zoome i historikken, før du klikker. Med skyderen kan du spole frem og tilbage, og du kan vælge hastighederne 0,5x, 1x, 2x, 5x, 10x, 25x og 50x. Der er også knapper til at gå én bar frem eller tilbage, til ældste/nyeste bar, til at skifte startpunkt og til at afslutte replay. Tastatur: mellemrum afspiller/pauser, piletaster går én bar, og Esc afslutter replay (eller annullerer vælgetilstanden). Du kan også trykke **Skift start** for at vælge et nyt startpunkt på grafen.
+
+I replay vises kun de barer, der er afspillet indtil nu. Indikatorer, tegninger, Pine-indikatorer og Pine-strategier regnes på det afspillede udsnit. Når du kører en strategi i Pine-fanen under replay, er resultatet derfor kun baseret på historikken indtil den aktuelle replay-position. Replay bruger ikke de almindelige live-opdateringer eller heatmap; afslut replay for at vende tilbage til live-kurser.
+
+Aktier og valuta bruger det medfølgende datasæt med dagskurser og kan derfor kun afspilles tilbage til det tidspunkt, datasættet dækker (knap et halvt år).
+
+## Pine-bot på paper-kontoen
+
+Kør en strategi i Pine-fanen og tryk **Start Pine-bot**. Vælg margin, gearing (for futures) og **konto** i boksen "Konto": når du er logget ind, kan du vælge mellem **Øvekontoen** og **Liga-kontoen**; ellers tilbydes øvekontoen. Kontovalget er uafhængigt af, hvilken konto journalen viser, og botten bliver på den valgte konto, også hvis du skifter visning i Paper trading. Fra det øjeblik, botten startes, handler den på den valgte konto ud fra strategiens signaler på lukkede barer.
+
+- Botten starter fra nu: en historisk position i strategien åbnes til den aktuelle markedskurs, og historiske handler bruges kun til at kende strategiens tilstand.
+- Når strategien vender eller lukker, lukker botten sin position og åbner eventuelt en ny i den anden retning. Stop og limit fra `strategy.exit` lægges på positionen og håndteres af paper-motoren.
+- Botten handler kun, mens appen er åben, og kun når grafen viser det marked og den timeframe, den blev startet på. Under replay eller når du kigger på et andet marked, sættes den på pause. Den fortsætter automatisk, når du er tilbage.
+- Kun én Pine-bot kan køre ad gangen. Den ligger i browserens lager, så den og dens åbne positioner overlever en genindlæsning. **Stop bot og luk position** lukker botten og dens positioner til markedskurs og beholder dem som afsluttede handler.
+- Bot-positioner er markeret med et bot-navn i journalen og på PnL-kortene.
+
+Botten er beregnet til paper-handel. Der sendes aldrig ordrer til en rigtig børs.
+
+## PnL-kort
+
+Knappen **PnL-kort** i journalen åbner en oversigt med et kort for hver åben position og hver afsluttet handel. Kortene har en illustration (tyr for longs, bjørn for shorts) og viser afkast på margin, PnL i USD, ind- og udgangskurs, gebyrer, funding, varighed og for åbne positioner også likvideringsafstand. Farverne på kortrammen følger long/short og gevinst/tab. Illustrationerne er dekorative og genereret til formålet.
+
+## Bundpanelet
+
+Under grafen er der tre faner: **Handel & historik** (standard), **Marked** med Fear & Greed, ETF-flow og funding samt **Pine Script**. Fanen huskes i browseren.
+
+## Kilder
+
+- [Aster DEX](https://www.asterdex.com/) for kurser, ordrebog, funding og åbne positioner.
+- [TradingView Scanner](https://www.tradingview.com/) for aktie- og valutakurser. Dagskurser er indsamlet via Yahoo Finance og TradingView.
+- [Alternative.me](https://alternative.me/crypto/fear-and-greed-index/) for Fear & Greed.
+- [The Commoner Bitcoin ETF Tracker by TFTC](https://www.tftc.io/bitcoin-etf-flows) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Data provided by SoSoValue. ETF-tal rapporteres pr. amerikansk handelsdag; ind- og udstrømning summerer positive og negative dagsflow pr. fond. Manglende tal vises som streg.
+- [CoinGecko](https://www.coingecko.com/) for markedsværdirangering og tokenbilleder.
+- [Frankfurter](https://frankfurter.dev/) (ECB) for USD/DKK.
+- Tokenikoner fra Cryptocurrency Icons (CC0).
+
+TradingView Lightweight Charts™. Copyright (c) 2025 [TradingView, Inc.](https://www.tradingview.com/).
