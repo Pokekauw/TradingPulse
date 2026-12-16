@@ -59,6 +59,7 @@ import ChartContextMenu, { type ChartMenuState, type QuickTradeDraft } from './C
 import { externalMeta, getExternalBars, subscribeExternalQuote, type ExtQuote } from '../lib/external';
 import type { Position } from '../lib/paper';
 import type { PineChart } from '../lib/pine';
+import type { TradeMarker } from '../lib/tradeMarkers';
 import { computeIndicators, type IndicatorKey, type IndicatorSettings, type ProfileSpec } from '../lib/technicals';
 import { cn } from '../utils/cn';
 
@@ -83,6 +84,8 @@ interface ChartPanelProps {
   drawingsLocked: boolean;
   onDrawingMetaChange: (meta: { count: number; hasSelection: boolean; canUndo: boolean }) => void;
   overlays: Drawing[];
+  /** Egne handler som grønne/røde pile på grafen. */
+  tradeMarkers?: TradeMarker[];
   indicators: IndicatorSettings;
   onToggleIndicator: (key: IndicatorKey) => void;
   pine?: PineChart | null;
@@ -173,6 +176,45 @@ interface TextEditorState {
   editingId: string | null;
 }
 
+const NO_TRADE_MARKERS: TradeMarker[] = [];
+const ENTRY_LONG = '#23cfa1';
+const ENTRY_SHORT = '#ff6375';
+
+/**
+ * Tegner en handelspil på overlay-canvasen. Indgangspile er fyldte og sidder på
+ * den rigtige side af prisen (grøn pil under long, rød pil over short); exit-pile
+ * er hule og farves efter resultatet.
+ */
+function drawTradeMarker(ctx: CanvasRenderingContext2D, x: number, y: number, marker: TradeMarker) {
+  const up = marker.kind === 'entry' ? marker.side === 'long' : marker.side === 'short';
+  const color = marker.kind === 'entry'
+    ? (marker.side === 'long' ? ENTRY_LONG : ENTRY_SHORT)
+    : (marker.win ? ENTRY_LONG : ENTRY_SHORT);
+  const reach = marker.kind === 'entry' ? 9 : 7;
+  const half = marker.kind === 'entry' ? 5 : 4;
+  const tip = up ? y + 6 : y - 6;
+  const base = up ? y + reach + 6 : y - reach - 6;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(x, tip);
+  ctx.lineTo(x - half, base);
+  ctx.lineTo(x + half, base);
+  ctx.closePath();
+  if (marker.kind === 'entry') {
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = color;
+    ctx.fill();
+  } else {
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = 'rgba(11, 14, 20, 0.72)';
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 export default function ChartPanel({
   market,
   interval,
@@ -192,6 +234,7 @@ export default function ChartPanel({
   drawingsLocked,
   onDrawingMetaChange,
   overlays,
+  tradeMarkers = NO_TRADE_MARKERS,
   indicators,
   onToggleIndicator,
   pine,
@@ -314,6 +357,7 @@ export default function ChartPanel({
     drawingsLocked,
     onChangeTool,
     overlays,
+    tradeMarkers,
     pine,
     onCandles,
     onReplayState,
@@ -333,6 +377,7 @@ export default function ChartPanel({
     drawingsLocked,
     onChangeTool,
     overlays,
+    tradeMarkers,
     pine,
     onCandles,
     onReplayState,
@@ -615,6 +660,17 @@ export default function ChartPanel({
         dg.closePath();
         dg.fill();
         dg.restore();
+      }
+    }
+
+    // ── Egne handler: grøn pil under long, rød pil over short ────────────────
+    const tradeMarkers = propsRef.current.tradeMarkers;
+    if (tradeMarkers?.length) {
+      for (const marker of tradeMarkers) {
+        const x = timeToX(ctx, marker.time);
+        const y = ctx.series.priceToCoordinate(marker.price);
+        if (x === null || y === null || x < -10 || x > width + 10 || y < -20 || y > height + 20) continue;
+        drawTradeMarker(dg, x, y, marker);
       }
     }
   }, [getCoordCtx]);
@@ -1643,7 +1699,7 @@ export default function ChartPanel({
   // Genrender ved ændringer i heatmap/tegninger
   useEffect(() => {
     scheduleRender();
-  }, [overlays, drawings, selectedId, drawingsHidden, heatmap.showProfile, heatmap.showLabels, heatmap.showLiveLiqs, showLiquidated, heatmap.enabled, scheduleRender]);
+  }, [overlays, tradeMarkers, drawings, selectedId, drawingsHidden, heatmap.showProfile, heatmap.showLabels, heatmap.showLiveLiqs, showLiquidated, heatmap.enabled, scheduleRender]);
 
   // Nulstil kladde når værktøj skifter
   useEffect(() => {

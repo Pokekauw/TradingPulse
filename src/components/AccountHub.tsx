@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Download, LogOut, Upload } from 'lucide-react';
 import { authenticate, registerUser, type User } from '../lib/auth';
+import type { CloudState } from '../lib/cloud';
 import {
   LEAGUE_START_DKK, buildOwnCard, loadArchive, loadImports, resetLabel, sanitizeCard, saveImports,
   seasonLabel, standings, type LeagueCard, type Standing,
@@ -19,6 +20,10 @@ interface Props {
   rateDate: string;
   account: Account;
   equityUsd: number;
+  /** Andre deltageres liga-kort fra Firebase (live). */
+  cloudCards: LeagueCard[];
+  cloudState: CloudState;
+  publishError: string | null;
   onAuth: (user: User) => void;
   onLogout: () => void;
   onClose: () => void;
@@ -28,7 +33,7 @@ const pct = (v: number) => `${v >= 0 ? '+' : '−'}${formatPrice(Math.abs(v), 2)
 const dkk = (v: number) => `${formatPrice(v, 2)} kr.`;
 const when = (ms: number) => new Date(ms).toLocaleString('da-DK', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 
-export default function AccountHub({ initialTab, user, season, rate, rateDate, account, equityUsd, onAuth, onLogout, onClose }: Props) {
+export default function AccountHub({ initialTab, user, season, rate, rateDate, account, equityUsd, cloudCards, cloudState, publishError, onAuth, onLogout, onClose }: Props) {
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -44,8 +49,30 @@ export default function AccountHub({ initialTab, user, season, rate, rateDate, a
     () => (user ? buildOwnCard(user, season, account, equityUsd, rate) : null),
     [user, season, account, equityUsd, rate],
   );
-  const rows = useMemo(() => standings(ownCard, imports, season), [ownCard, imports, season]);
+  // Importerede kort og Firebase-kort smeltes sammen; skyen vinder ved dubletter,
+  // så de automatisk delte kort altid er de nyeste.
+  const mergedCards = useMemo(() => {
+    const map = new Map<string, LeagueCard>();
+    for (const card of imports) map.set(`${card.season}:${card.username.toLocaleLowerCase('da')}`, card);
+    for (const card of cloudCards) map.set(`${card.season}:${card.username.toLocaleLowerCase('da')}`, card);
+    return [...map.values()];
+  }, [imports, cloudCards]);
+  const rows = useMemo(() => standings(ownCard, mergedCards, season), [ownCard, mergedCards, season]);
   const archive = useMemo(() => (user ? loadArchive(user.id) : []), [user]);
+
+  // Fælles feed af seneste afsluttede handler i sæsonen (dig og de andre).
+  const feed = useMemo(() => {
+    const items: { key: string; username: string; own: boolean; trade: LeagueCard['trades'][number] }[] = [];
+    if (ownCard) {
+      for (const t of ownCard.trades) items.push({ key: `me-${t.closedAt}-${t.symbol}`, username: ownCard.username, own: true, trade: t });
+    }
+    for (const card of mergedCards) {
+      if (card.season !== season) continue;
+      if (ownCard && card.username.toLocaleLowerCase('da') === ownCard.username.toLocaleLowerCase('da')) continue;
+      card.trades.forEach((t, i) => items.push({ key: `${card.username}-${t.closedAt}-${t.symbol}-${i}`, username: card.username, own: false, trade: t }));
+    }
+    return items.sort((a, b) => b.trade.closedAt - a.trade.closedAt).slice(0, 30);
+  }, [ownCard, mergedCards, season]);
 
   const submitAuth = async () => {
     setBusy(true);
@@ -122,7 +149,7 @@ export default function AccountHub({ initialTab, user, season, rate, rateDate, a
           {busy ? 'Arbejder…' : authMode === 'login' ? 'Log ind' : 'Opret og log ind'}
         </button>
         <p className="pine-note mt-4">
-          Profilen gemmes kun i denne browsers lager. Koden hashes lokalt med SHA-256 og en salt, men er ikke serverbeskyttet. Brug derfor ikke et kodeord, du bruger andre steder. Ligaen har ingen server: deltagere sammenlignes ved at udveksle eksportfiler.
+          Profilen gemmes kun i denne browsers lager. Koden hashes lokalt med SHA-256 og en salt, men er ikke serverbeskyttet. Brug derfor ikke et kodeord, du bruger andre steder. Når du er logget ind, deles dine liga-trades automatisk med de andre deltagere via Firebase.
         </p>
       </Dialog>
     );
@@ -178,6 +205,17 @@ export default function AccountHub({ initialTab, user, season, rate, rateDate, a
                 Alle starter med {formatPrice(LEAGUE_START_DKK, 0)} kr. i papirpenge den 1. i måneden. Formuen vises i danske kroner ved at omregne USDT-saldoen med månedens valutakurs. Kontoen nulstilles automatisk, når måneden skifter. Du handler under Paper trading: vælg Liga-kontoen. Øvekontoen med din egen startkapital er adskilt.
               </p>
 
+              <div className={cn('cloud-bar', cloudState.status === 'error' && 'is-error', cloudState.status === 'ok' && 'is-ok')}>
+                <span className="cloud-dot" aria-hidden="true" />
+                <span>
+                  {cloudState.status === 'ok' && 'Firebase forbundet · dine liga-trades deles automatisk og opdateres live hos de andre.'}
+                  {cloudState.status === 'syncing' && 'Forbinder til Firebase …'}
+                  {cloudState.status === 'error' && cloudState.message}
+                  {cloudState.status === 'idle' && 'Ikke forbundet. Log ind for at dele dine liga-trades med de andre.'}
+                </span>
+              </div>
+              {publishError && <p className="notice bad mb-3" role="alert">Dine trades kunne ikke deles: {publishError}</p>}
+
               <div className="flex flex-wrap items-center gap-2 py-3">
                 <button type="button" className="gold-action" onClick={exportCard}><Download size={14} /> Eksportér dit liga-kort</button>
                 <button type="button" className="ghost-btn" onClick={() => fileRef.current?.click()}><Upload size={14} /> Importér liga-kort</button>
@@ -204,10 +242,29 @@ export default function AccountHub({ initialTab, user, season, rate, rateDate, a
                 ))}
               </div>
               {rows.length === 1 && (
-                <p className="notice warn mt-3">Ingen andre kort er importeret endnu. Eksportér dit kort og del det med vennerne, og importér deres kort her, så stiller I jer sammen. Der er ingen automatisk synkronisering mellem enheder.</p>
+                <p className="notice warn mt-3">Ingen andre deltagere endnu. Når de andre er logget ind, kommer deres handler og formue hertil automatisk via Firebase. Du kan stadig udveksle liga-kort manuelt som før.</p>
+              )}
+
+              <h3 className="mb-2 mt-5 text-sm font-semibold">Delte handler · seneste først</h3>
+              {feed.length === 0 ? (
+                <p className="journal-empty">Ingen afsluttede handler i {seasonLabel(season)} endnu. Dine egne lukkede handler lander her med det samme, og de andres følger med, når de handler.</p>
+              ) : (
+                <div className="detail-table card-table feed-table" role="table" aria-label="Seneste delte handler">
+                  <div className="card-row head" role="row"><span>Lukket</span><span>Deltager</span><span>Marked</span><span>Retning</span><span>Indgang → ud</span><span>Resultat</span></div>
+                  {feed.map(item => (
+                    <div className="card-row" key={item.key} role="row">
+                      <span>{when(item.trade.closedAt)}</span>
+                      <span><b>{item.username}</b>{item.own && <em> Dig</em>}</span>
+                      <span>{item.trade.symbol}</span>
+                      <span><em className={item.trade.side === 'long' ? 'is-long' : 'is-short'}>{item.trade.side === 'long' ? 'Long' : 'Short'} {item.trade.leverage}x</em></span>
+                      <span>{formatPrice(item.trade.entry, 4)} → {formatPrice(item.trade.exit, 4)}</span>
+                      <span className={item.trade.netPnl >= 0 ? 'text-positive' : 'text-negative'}>{pct(item.trade.roi)}</span>
+                    </div>
+                  ))}
+                </div>
               )}
               <p className="pine-note mt-3">
-                Stillingen er kun så rigtig som de kort, der er importeret. Andre deltageres tal er selvrapporterede filer, og din browser kan ikke kontrollere dem. Dine egne tal kommer direkte fra ligakontoen.
+                Listen og stillingen opdateres løbende fra Firebase, så I kan se hinandens handler uden at udveksle filer. Dine egne tal kommer direkte fra ligakontoen; andres tal er stadig selvrapporterede, og din browser kan ikke kontrollere dem.
               </p>
             </>
           )}
@@ -266,8 +323,8 @@ export default function AccountHub({ initialTab, user, season, rate, rateDate, a
               <li>Den 1. i hver måned (dansk tid) starter en ny sæson med {formatPrice(LEAGUE_START_DKK, 0)} kr. i papirpenge.</li>
               <li>Du handler krypto, aktier og valuta under Paper trading. Vælg Liga-kontoen i panelet. Øvekontoen er din egen og røres ikke.</li>
               <li>Formuen omregnes fra USDT til DKK med USD/DKK-kursen fra ECB. Ved månedsskiftet gemmes slutformuen i Historik.</li>
-              <li>Der er ingen server. For at konkurrere med andre eksporterer du dit kort som JSON og deler filen; de importerer den her, og omvendt.</li>
-              <li>Andre spilleres handler og åbne positioner kan ses via “Se handler”. Tallene i importerede kort er selvrapporterede.</li>
+              <li>Når du er logget ind, publiceres dit liga-kort til Firebase, så de andre automatisk ser din formue, dine åbne positioner og dine handler – og omvendt. Ingen filudveksling nødvendig.</li>
+              <li>Vil du ikke dele, kan du stadig eksportere dit kort som JSON og importere de andres her. Tallene i både delte og importerede kort er selvrapporterede.</li>
               <li>Åbne positioner ved månedsskiftet lukkes ikke automatisk i ligasammenhæng; den arkiverede saldo er den realiserede saldo.</li>
             </ul>
           </div>

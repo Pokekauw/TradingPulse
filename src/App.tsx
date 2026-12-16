@@ -27,6 +27,8 @@ import type { PineChart } from './lib/pine';
 import { currentUserId, endSession, listUsers, type User } from './lib/auth';
 import * as league from './lib/league';
 import * as paper from './lib/paper';
+import * as cloud from './lib/cloud';
+import { markersFor } from './lib/tradeMarkers';
 import { useUniverse } from './hooks/useUniverse';
 import { usePaper } from './hooks/usePaper';
 import { usePineBot, type BotAccountApi } from './hooks/usePineBot';
@@ -76,6 +78,12 @@ export default function App() {
   });
   const [scope, setScope] = useState<'practice' | 'league'>(user ? 'league' : 'practice');
   const [season, setSeason] = useState(() => league.seasonOf());
+  const [showTradeMarkers, setShowTradeMarkers] = usePreference('tradepulse-trade-markers-v1', true);
+
+  // Firebase: andres liga-kort (live) og status for din egen deling.
+  const [cloudCards, setCloudCards] = useState<league.LeagueCard[]>([]);
+  const [cloudState, setCloudState] = useState<cloud.CloudState>(cloud.IDLE_CLOUD);
+  const [publishError, setPublishError] = useState<string | null>(null);
 
   const [tool, selectTool] = useState<DrawingTool>('select');
   const [drawColor, setDrawColor] = useState('#ffbe29');
@@ -151,6 +159,12 @@ export default function App() {
   const activePaper = usingLeague ? leaguePaper : practice;
   const activeScope = usingLeague ? 'league' : 'practice';
 
+  // Grønne/røde pile for egne handler på det viste marked.
+  const tradeMarkers = useMemo(
+    () => (showTradeMarkers ? markersFor(activePaper.account, market.id) : []),
+    [showTradeMarkers, activePaper.account, market.id],
+  );
+
   const toggleIndicator = useCallback((key: IndicatorKey) => {
     setIndicators(prev => ({ ...prev, [key]: !prev[key] }));
   }, [setIndicators]);
@@ -191,6 +205,58 @@ export default function App() {
     if (!user) return;
     for (let k = 1; k <= 6; k++) league.archiveSeason(user.id, league.shiftSeason(season, -k));
   }, [user, season]);
+
+  // ── Firebase-deling af liga-trades ────────────────────────────────────────
+  const leagueSnapRef = useRef({ user, season, account: leaguePaper.account, equity: leaguePaper.equity, rate: dkk.rate });
+  leagueSnapRef.current = { user, season, account: leaguePaper.account, equity: leaguePaper.equity, rate: dkk.rate };
+  const lastCardKeyRef = useRef('');
+
+  const publishLeagueCard = useCallback(async () => {
+    const snap = leagueSnapRef.current;
+    if (!snap.user) return;
+    const card = league.buildOwnCard(snap.user, snap.season, snap.account, snap.equity, snap.rate);
+    const key = `${card.season}|${card.tradeCount}|${card.openPositions.length}|${card.trades[0]?.closedAt ?? 0}|${Math.round(card.equityDkk)}`;
+    if (key === lastCardKeyRef.current) return;
+    lastCardKeyRef.current = key;
+    const error = await cloud.publishCard(card, snap.user.id);
+    setPublishError(error);
+  }, []);
+
+  // Nulstil nøglen ved skift af bruger, så den nye profil altid publiceres.
+  useEffect(() => {
+    lastCardKeyRef.current = '';
+    setPublishError(null);
+  }, [user?.id]);
+
+  // Abonnér på liga-kort fra de andre deltagere, så deres handler vises live.
+  useEffect(() => {
+    if (!user) {
+      setCloudCards([]);
+      setCloudState(cloud.IDLE_CLOUD);
+      return;
+    }
+    setCloudState({ status: 'syncing', message: '' });
+    const unsubscribe = cloud.subscribeCards(season, (cards, error) => {
+      setCloudCards(cards);
+      setCloudState(error ? { status: 'error', message: error } : { status: 'ok', message: '' });
+    });
+    return () => unsubscribe?.();
+  }, [user, season]);
+
+  // Publicér dit kort, når kontoen ændrer sig (ny handel eller lukket position).
+  useEffect(() => {
+    if (!user) return;
+    const timer = window.setTimeout(() => { void publishLeagueCard(); }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [user, season, leaguePaper.account, publishLeagueCard]);
+
+  // Hjerteslag: hold formuen opdateret hos de andre, også uden nye handler.
+  useEffect(() => {
+    if (!user) return;
+    void publishLeagueCard();
+    const timer = window.setInterval(() => { void publishLeagueCard(); }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [user, season, publishLeagueCard]);
 
   const allowedIntervals = useMemo(
     () => (market.provider === 'tv' ? EXTERNAL_INTERVALS : ALL_INTERVALS),
@@ -361,6 +427,8 @@ export default function App() {
             onChangeCandleColors={colors => setCandleColors(normalizeCandleColors(colors))}
             volume={volume}
             toggleVolume={() => setVolume(v => !v)}
+            showTradeMarkers={showTradeMarkers}
+            toggleTradeMarkers={() => setShowTradeMarkers(v => !v)}
             heatmap={heatmap}
             changeHeatmap={setHeatmap}
             marketType={market.marketType}
@@ -384,6 +452,7 @@ export default function App() {
             openInterestUsd={openInterestUsd}
             fundingRate={premium?.lastFundingRate ?? 0}
             overlays={activePaper.overlays}
+            tradeMarkers={tradeMarkers}
             indicators={indicators}
             onToggleIndicator={toggleIndicator}
             pine={pineProp}
@@ -553,6 +622,9 @@ export default function App() {
           rateDate={dkk.date}
           account={leaguePaper.account}
           equityUsd={leaguePaper.equity}
+          cloudCards={cloudCards}
+          cloudState={cloudState}
+          publishError={publishError}
           onAuth={onAuth}
           onLogout={onLogout}
           onClose={() => setHub(null)}
