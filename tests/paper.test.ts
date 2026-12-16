@@ -72,6 +72,33 @@ test('stop-loss is requested from the bid once, then marked as closing', () => {
   assert.equal(second.requests.length, 0);
 });
 
+test('open-position SL/TP edits validate direction and liquidation, and can clear either level', () => {
+  const acc0 = paper.createAccount(10_000, 0);
+  const opened = paper.openMarket(acc0, {
+    market: mkt(), side: 'long', kind: 'market', margin: 100, leverage: 5,
+  }, deepAsk, null, {}, null, 1000).account;
+  const position = opened.positions[0];
+
+  assert.equal(paper.validateStops(position, 90, 110), null);
+  assert.match(paper.validateStops(position, 101, 110) ?? '', /tabende side/);
+  assert.match(paper.validateStops(position, 90, 100) ?? '', /vindende side/);
+  assert.match(paper.validateStops(position, (position.liq ?? 0) - 0.01, 110) ?? '', /likvideringsprisen/);
+  assert.match(paper.validateStops(position, Number.NaN, 110) ?? '', /pris over 0/);
+
+  const updated = paper.updateStops(opened, position.id, 90, 110);
+  assert.equal(updated.positions[0].sl, 90);
+  assert.equal(updated.positions[0].tp, 110);
+  assert.equal(paper.updateStops(updated, position.id, null, 110).positions[0].sl, null);
+  assert.equal(paper.updateStops(opened, position.id, 101, 110), opened);
+
+  const shortAccount = paper.openMarket(acc0, {
+    market: mkt(), side: 'short', kind: 'market', margin: 100, leverage: 5,
+  }, deepAsk, null, {}, null, 1000).account;
+  const short = shortAccount.positions[0];
+  assert.equal(paper.validateStops(short, 105, 90), null);
+  assert.match(paper.validateStops(short, (short.liq ?? 0) + 0.01, 90) ?? '', /likvideringsprisen/);
+});
+
 test('limit orders reserve margin and fill only once the ask trades through the limit', () => {
   const acc0 = paper.createAccount(10_000, 0);
   const placed = paper.openLimit(acc0, {

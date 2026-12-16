@@ -45,6 +45,8 @@ export interface Drawing {
   visible?: boolean;
 }
 
+export const DEFAULT_POSITION_OPACITY = 0.10;
+
 export const DRAWING_COLORS = [
   '#f0b90b', // guld
   '#38bdf8', // himmelblå
@@ -586,6 +588,7 @@ export function createPositionDrawing(
     type,
     color: isLong ? '#16c784' : '#f6465d',
     lineWidth: 1.5,
+    fillOpacity: DEFAULT_POSITION_OPACITY,
     points: [
       { time: entry.time, price: entry.price },
       { time: entry.time + widthSec, price: isLong ? entry.price + reward : entry.price - reward },
@@ -845,10 +848,12 @@ export function renderDrawing(
       const tpPct = entry > 0 ? ((tp - entry) / entry) * 100 : 0;
       const slPct = entry > 0 ? ((sl - entry) / entry) * 100 : 0;
 
+      const boxOpacity = Math.max(0, Math.min(1, d.fillOpacity ?? DEFAULT_POSITION_OPACITY));
+
       // Profit zone (grøn)
       const tpTop = Math.min(yEntry, yTp);
       const tpH = Math.abs(yTp - yEntry);
-      g.fillStyle = 'rgba(22, 199, 132, 0.09)';
+      g.fillStyle = hexToRgba('#16c784', boxOpacity);
       g.fillRect(left, tpTop, w, tpH);
       g.strokeStyle = 'rgba(22, 199, 132, 0.85)';
       g.lineWidth = 1.25;
@@ -860,7 +865,7 @@ export function renderDrawing(
       // Stop zone (rød)
       const slTop = Math.min(yEntry, ySl);
       const slH = Math.abs(ySl - yEntry);
-      g.fillStyle = 'rgba(246, 70, 93, 0.09)';
+      g.fillStyle = hexToRgba('#f6465d', boxOpacity);
       g.fillRect(left, slTop, w, slH);
       g.strokeStyle = 'rgba(246, 70, 93, 0.85)';
       g.beginPath();

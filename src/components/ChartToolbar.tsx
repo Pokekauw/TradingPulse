@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChartArea, ChartCandlestick, ChartNoAxesColumn, ChartSpline, Check, ChevronDown, History, Maximize, Minimize, RotateCcw } from 'lucide-react';
+import { ChartArea, ChartCandlestick, ChartNoAxesColumn, ChartSpline, Check, ChevronDown, History, Maximize, Minimize, Palette, RotateCcw } from 'lucide-react';
 import type { MarketType } from '../lib/aster';
 import type { HeatmapSettings } from '../lib/heatmap';
 import type { IndicatorKey, IndicatorSettings } from '../lib/technicals';
 import type { ChartType } from './ChartPanel';
+import { DEFAULT_CANDLE_COLORS, type CandleColors } from '../lib/chartSettings';
 import HeatmapControls from './HeatmapControls';
 import IndicatorMenu from './IndicatorMenu';
 import { cn } from '../utils/cn';
@@ -20,6 +21,8 @@ interface Props {
   setInterval: (interval: string) => void;
   type: ChartType;
   changeType: (type: ChartType) => void;
+  candleColors: CandleColors;
+  onChangeCandleColors: (colors: CandleColors) => void;
   volume: boolean;
   toggleVolume: () => void;
   heatmap: HeatmapSettings;
@@ -37,10 +40,12 @@ interface Props {
 }
 
 export default function ChartToolbar(props: Props) {
-  const { intervals, interval, setInterval, type, changeType, volume, toggleVolume, heatmap, changeHeatmap, marketType,
+  const { intervals, interval, setInterval, type, changeType, candleColors, onChangeCandleColors, volume, toggleVolume, heatmap, changeHeatmap, marketType,
     heatmapSupported, reset, focus, toggleFocus, indicators, onToggleIndicator, onClearIndicators, replayActive, onToggleReplay } = props;
   const [menu, setMenu] = useState(false);
+  const [candleColorsOpen, setCandleColorsOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const candleColorsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!menu) return;
@@ -57,6 +62,22 @@ export default function ChartToolbar(props: Props) {
       document.removeEventListener('keydown', key);
     };
   }, [menu]);
+
+  useEffect(() => {
+    if (!candleColorsOpen) return;
+    const click = (event: PointerEvent) => {
+      if (!candleColorsRef.current?.contains(event.target as Node)) setCandleColorsOpen(false);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setCandleColorsOpen(false);
+    };
+    document.addEventListener('pointerdown', click);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('pointerdown', click);
+      document.removeEventListener('keydown', key);
+    };
+  }, [candleColorsOpen]);
 
   const Current = styles.find(style => style.id === type)!.icon;
   return (
@@ -102,6 +123,31 @@ export default function ChartToolbar(props: Props) {
             Volumen
           </button>
         </div>
+        {type === 'candles' && (
+          <div className={cn('layer-control candle-color-control', candleColorsOpen && 'is-active')} ref={candleColorsRef}>
+            <button type="button" className="layer-button" aria-expanded={candleColorsOpen} aria-label="Vælg candlefarver"
+              title="Vælg farver på stigende og faldende candles" onClick={() => setCandleColorsOpen(value => !value)}>
+              <Palette size={16} />
+              <span>Farver</span>
+            </button>
+            {candleColorsOpen && (
+              <div className="candle-color-menu pop-menu" aria-label="Candlefarver">
+                <strong>Farver på candles</strong>
+                <label htmlFor="candle-up-color">
+                  <span>Stigende</span>
+                  <input id="candle-up-color" type="color" value={candleColors.up}
+                    onChange={event => onChangeCandleColors({ ...candleColors, up: event.target.value })} />
+                </label>
+                <label htmlFor="candle-down-color">
+                  <span>Faldende</span>
+                  <input id="candle-down-color" type="color" value={candleColors.down}
+                    onChange={event => onChangeCandleColors({ ...candleColors, down: event.target.value })} />
+                </label>
+                <button type="button" onClick={() => onChangeCandleColors({ ...DEFAULT_CANDLE_COLORS })}>Nulstil standardfarver</button>
+              </div>
+            )}
+          </div>
+        )}
         {heatmapSupported && <HeatmapControls settings={heatmap} onChange={changeHeatmap} marketType={marketType} />}
         <IndicatorMenu settings={indicators} onToggle={onToggleIndicator} onClear={onClearIndicators} />
         <div className={cn('layer-control replay-control', replayActive && 'is-active')}>

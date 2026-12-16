@@ -39,6 +39,7 @@ interface Props {
   onMarket: (input: OrderInput) => Promise<string | null>;
   onLimit: (input: OrderInput) => Promise<string | null>;
   onClosePosition: (id: string) => void;
+  onUpdateStops: (id: string, sl: number | null, tp: number | null) => void;
   onCancelOrder: (id: string) => void;
   onReset: (startCapital: number) => void;
   onFees: (taker: number, maker: number) => void;
@@ -48,12 +49,17 @@ const num = (s: string) => {
   const v = parseFloat(s.replace(',', '.'));
   return Number.isFinite(v) && v > 0 ? v : null;
 };
+const parseOptionalPrice = (s: string): { valid: boolean; value: number | null } => {
+  if (!s.trim()) return { valid: true, value: null };
+  const value = Number(s.trim().replace(',', '.'));
+  return Number.isFinite(value) && value > 0 ? { valid: true, value } : { valid: false, value: null };
+};
 const signed = (v: number, d = 2) => `${v >= 0 ? '+' : '−'}${formatPrice(Math.abs(v), d)}`;
 const tone = (v: number) => (v >= 0 ? 'text-positive' : 'text-negative');
 
 export default function PaperDock({
   open, onDismiss, market, account, marks, quote, book, scope, scopeAvailable, onScope, league, draft,
-  onMarket, onLimit, onClosePosition, onCancelOrder, onReset, onFees,
+  onMarket, onLimit, onClosePosition, onUpdateStops, onCancelOrder, onReset, onFees,
 }: Props) {
   const [tab, setTab] = useState<Tab>('ticket');
   const [side, setSide] = useState<Side>('long');
@@ -65,6 +71,9 @@ export default function PaperDock({
   const [tp, setTp] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
+  const [editingStopsId, setEditingStopsId] = useState<string | null>(null);
+  const [stopDraft, setStopDraft] = useState({ sl: '', tp: '' });
+  const [stopError, setStopError] = useState('');
   const [startText, setStartText] = useState(String(account.startCapital));
   const [takerText, setTakerText] = useState(String(account.takerFee * 100));
   const [makerText, setMakerText] = useState(String(account.makerFee * 100));
@@ -87,7 +96,11 @@ export default function PaperDock({
   useEffect(() => {
     setMessage(null);
   }, [kind]);
-  useEffect(() => setTab('ticket'), [scope]);
+  useEffect(() => {
+    setTab('ticket');
+    setEditingStopsId(null);
+    setStopError('');
+  }, [scope]);
 
   // Udfyld ordrevinduet når brugeren vælger en handel via højreklik på grafen.
   useEffect(() => {
@@ -143,6 +156,27 @@ export default function PaperDock({
   const sourceNote = market.provider === 'tv'
     ? 'Kursen er midt mellem bid og ask fra TradingView. Der er ingen Aster-ordrebog, så fyldningen sker til top-of-book med et lille tillæg for køb og afslag for salg.'
     : 'Markedsordrer går op i Asters ordrebog med estimeret slippage. Likvidering og stop-loss ses mod bid/ask.';
+
+  const savePositionStops = (position: paper.Position) => {
+    if (position.closing) {
+      setStopError('Positionen er ved at lukke og kan ikke længere ændres.');
+      return;
+    }
+    const sl = parseOptionalPrice(stopDraft.sl);
+    const tp = parseOptionalPrice(stopDraft.tp);
+    if (!sl.valid || !tp.valid) {
+      setStopError('Indtast gyldige priser over 0, eller lad feltet stå tomt for at fjerne niveauet.');
+      return;
+    }
+    const error = paper.validateStops(position, sl.value, tp.value);
+    if (error) {
+      setStopError(error);
+      return;
+    }
+    onUpdateStops(position.id, sl.value, tp.value);
+    setEditingStopsId(null);
+    setStopError('');
+  };
 
   return (
     <aside className="paper-dock" aria-label="Paper trading">
@@ -272,10 +306,40 @@ export default function PaperDock({
                     <span>Margin<b>{formatPrice(p.margin, 2)}</b></span>
                     {p.liq !== null && <span>Likvidering<b className="text-negative">{formatPrice(p.liq, d)}{dist !== null ? ` (${dist.toFixed(1)}%)` : ''}</b></span>}
                     <span>Funding<b className={tone(p.funding)}>{signed(p.funding, 3)}</b></span>
-                    <span>Stop<b>{p.sl ? formatPrice(p.sl, d) : '-'}</b></span>
-                    <span>Take-profit<b>{p.tp ? formatPrice(p.tp, d) : '-'}</b></span>
+                    <span>Stop<b>{p.sl !== null ? formatPrice(p.sl, d) : '-'}</b></span>
+                    <span>Take-profit<b>{p.tp !== null ? formatPrice(p.tp, d) : '-'}</b></span>
                   </div>
-                  <button type="button" className="ghost-btn" disabled={!!p.closing} onClick={() => onClosePosition(p.id)}>Luk til markedet</button>
+                  {editingStopsId === p.id && (
+                    <div className="mt-2 grid gap-2 rounded-lg border border-[#2b3445] bg-[#0c1017] p-2.5">
+                      <div className="grid grid-cols-2 gap-2">
+                        <Field label="Stop-loss">
+                          <input className="paper-input" inputMode="decimal" value={stopDraft.sl}
+                            placeholder="Tom = fjern" onChange={event => { setStopDraft(prev => ({ ...prev, sl: event.target.value })); setStopError(''); }} />
+                        </Field>
+                        <Field label="Take-profit">
+                          <input className="paper-input" inputMode="decimal" value={stopDraft.tp}
+                            placeholder="Tom = fjern" onChange={event => { setStopDraft(prev => ({ ...prev, tp: event.target.value })); setStopError(''); }} />
+                        </Field>
+                      </div>
+                      <p className="text-[10.5px] leading-relaxed text-muted">Tomme felter fjerner det pågældende niveau. Stop-loss skal være før likvidering.</p>
+                      {stopError && <p className="notice bad">{stopError}</p>}
+                      <div className="flex gap-2">
+                        <button type="button" className="ghost-btn flex-1" onClick={() => savePositionStops(p)}>Gem SL/TP</button>
+                        <button type="button" className="ghost-btn" onClick={() => { setEditingStopsId(null); setStopError(''); }}>Annullér</button>
+                      </div>
+                    </div>
+                  )}
+                  <div className="mt-2 flex gap-2">
+                    <button type="button" className="ghost-btn flex-1" disabled={!!p.closing}
+                      onClick={() => {
+                        setEditingStopsId(p.id);
+                        setStopDraft({ sl: p.sl === null ? '' : String(p.sl), tp: p.tp === null ? '' : String(p.tp) });
+                        setStopError('');
+                      }}>
+                      Ret SL/TP
+                    </button>
+                    <button type="button" className="ghost-btn flex-1" disabled={!!p.closing} onClick={() => onClosePosition(p.id)}>Luk til markedet</button>
+                  </div>
                 </div>
               );
             })}
