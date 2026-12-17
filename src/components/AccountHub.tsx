@@ -20,6 +20,7 @@ interface Props {
   rateDate: string;
   account: Account;
   equityUsd: number;
+  arbEquityUsd?: number;
   /** Andre deltageres liga-kort fra Firebase (live). */
   cloudCards: LeagueCard[];
   cloudState: CloudState;
@@ -33,7 +34,7 @@ const pct = (v: number) => `${v >= 0 ? '+' : '−'}${formatPrice(Math.abs(v), 2)
 const dkk = (v: number) => `${formatPrice(v, 2)} kr.`;
 const when = (ms: number) => new Date(ms).toLocaleString('da-DK', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 
-export default function AccountHub({ initialTab, user, season, rate, rateDate, account, equityUsd, cloudCards, cloudState, publishError, onAuth, onLogout, onClose }: Props) {
+export default function AccountHub({ initialTab, user, season, rate, rateDate, account, equityUsd, arbEquityUsd = 0, cloudCards, cloudState, publishError, onAuth, onLogout, onClose }: Props) {
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -187,6 +188,7 @@ export default function AccountHub({ initialTab, user, season, rate, rateDate, a
                 <div>
                   <span>Din formue</span>
                   <strong>{ownCard ? dkk(ownCard.equityDkk) : '-'}</strong>
+                  {arbEquityUsd > 0 && <small>Inkl. {dkk(arbEquityUsd * rate)} i FR Arbitrage-bot</small>}
                   <small>{ownCard ? `${pct(ownCard.roiPct)} fra ${formatPrice(LEAGUE_START_DKK, 0)} kr.` : ''}</small>
                 </div>
                 <div>

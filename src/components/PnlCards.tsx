@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Bot, Clock3, History, Radio, Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Bot, CandlestickChart, Check, Clock3, History, Radio, Sparkles } from 'lucide-react';
 import bullArt from '../assets/cards/bull.jpg';
 import bearArt from '../assets/cards/bear.jpg';
 import { marketTypeLabel } from '../lib/aster';
@@ -10,10 +10,18 @@ import { cn } from '../utils/cn';
 import Dialog from './Dialog';
 import Token from './Token';
 
+export interface PnlCardFocus {
+  kind: 'open' | 'closed';
+  id: string;
+}
+
 interface Props {
   account: Account;
   marks: Record<string, number>;
   accountLabel: string;
+  focus?: PnlCardFocus | null;
+  onUpdateStops?: (positionId: string, sl: number | null, tp: number | null) => void;
+  onSelectMarket?: (marketId: string, timeSec?: number) => void;
   onClose: () => void;
 }
 
@@ -42,47 +50,204 @@ function duration(from: number, to: number): string {
 
 const sideText = (side: 'long' | 'short') => (side === 'long' ? 'LONG' : 'SHORT');
 
-export default function PnlCards({ account, marks, accountLabel, onClose }: Props) {
-  const [tab, setTab] = useState<Tab>(() => (account.positions.length > 0 ? 'open' : 'closed'));
-  const [now] = useState(() => Date.now());
+export default function PnlCards({ account, marks, accountLabel, focus = null, onUpdateStops, onSelectMarket, onClose }: Props) {
+  const [activeFocus, setActiveFocus] = useState<PnlCardFocus | null>(focus);
+  const [tab, setTab] = useState<Tab>(() => (focus ? focus.kind : account.positions.length > 0 ? 'open' : 'closed'));
+  const [now, setNow] = useState(() => Date.now());
+  const [slText, setSlText] = useState('');
+  const [tpText, setTpText] = useState('');
+  const [stopError, setStopError] = useState('');
+  const [stopSaved, setStopSaved] = useState(false);
+
+  useEffect(() => {
+    setActiveFocus(focus);
+    if (focus) setTab(focus.kind);
+  }, [focus]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const positions = account.positions;
   const trades = useMemo(() => [...account.trades].sort((a, b) => b.closedAt - a.closedAt), [account.trades]);
   const closedNet = useMemo(() => trades.reduce((s, t) => s + t.netPnl, 0), [trades]);
   const openPnl = useMemo(() => positions.reduce((s, p) => s + paper.unrealized(p, marks[p.marketId] ?? p.entry), 0), [positions, marks]);
 
+  const focusedPosition = useMemo(
+    () => (activeFocus?.kind === 'open' ? positions.find(p => p.id === activeFocus.id) ?? null : null),
+    [activeFocus, positions],
+  );
+  // Hvis en fokuseret åben position lige er blevet lukket, vis dens afsluttede kort i stedet.
+  const focusedTrade = useMemo(() => {
+    if (!activeFocus) return null;
+    if (activeFocus.kind === 'closed') return trades.find(t => t.id === activeFocus.id) ?? null;
+    if (!focusedPosition) return trades.find(t => t.id === activeFocus.id) ?? null;
+    return null;
+  }, [activeFocus, focusedPosition, trades]);
+
+  const showingSingle = !!(activeFocus && (focusedPosition || focusedTrade));
+
+  useEffect(() => {
+    if (focusedPosition) {
+      setSlText(focusedPosition.sl === null ? '' : String(focusedPosition.sl));
+      setTpText(focusedPosition.tp === null ? '' : String(focusedPosition.tp));
+      setStopError('');
+      setStopSaved(false);
+    }
+  }, [focusedPosition?.id, focusedPosition?.sl, focusedPosition?.tp]);
+
+  const saveStops = () => {
+    if (!focusedPosition || !onUpdateStops) return;
+    if (focusedPosition.closing) {
+      setStopError('Positionen er ved at lukke og kan ikke længere ændres.');
+      return;
+    }
+    const sl = paper.parseOptionalPrice(slText);
+    const tp = paper.parseOptionalPrice(tpText);
+    if (!sl.valid || !tp.valid) {
+      setStopError('Indtast gyldige priser over 0, eller lad feltet stå tomt for at fjerne niveauet.');
+      return;
+    }
+    const err = paper.validateStops(focusedPosition, sl.value, tp.value);
+    if (err) {
+      setStopError(err);
+      return;
+    }
+    onUpdateStops(focusedPosition.id, sl.value, tp.value);
+    setStopError('');
+    setStopSaved(true);
+    window.setTimeout(() => setStopSaved(false), 2000);
+  };
+
   return (
-    <Dialog title="PnL-kort" onClose={onClose} wide>
+    <Dialog title={showingSingle ? 'Trade PnL-kort' : 'PnL-kort'} onClose={onClose} wide={!showingSingle}>
       <div className="pnl-head">
         <div>
-          <span className="pnl-kicker"><Sparkles size={13} /> Dine paper-trades som kort</span>
+          <span className="pnl-kicker">
+            <Sparkles size={13} /> {showingSingle ? (focusedPosition ? 'Aktiv position' : 'Afsluttet handel') : 'Dine paper-trades som kort'}
+          </span>
           <h3>{accountLabel}</h3>
-          <p>{positions.length} åbne · {trades.length} afsluttede · realiseret {signed(closedNet)} USD</p>
+          {!showingSingle && <p>{positions.length} åbne · {trades.length} afsluttede · realiseret {signed(closedNet)} USD</p>}
         </div>
-        <div className="pnl-tabs" role="tablist" aria-label="Vælg PnL-kort">
-          <button type="button" role="tab" aria-selected={tab === 'open'} className={cn(tab === 'open' && 'is-active')} onClick={() => setTab('open')}>
-            <Radio size={14} /> Igangværende <span>{positions.length}</span>
+        {showingSingle ? (
+          <button type="button" className="ghost-btn inline-flex items-center gap-1.5" onClick={() => setActiveFocus(null)}>
+            <ArrowLeft size={13} /> Alle PnL-kort
           </button>
-          <button type="button" role="tab" aria-selected={tab === 'closed'} className={cn(tab === 'closed' && 'is-active')} onClick={() => setTab('closed')}>
-            <History size={14} /> Færdige <span>{trades.length}</span>
-          </button>
-        </div>
+        ) : (
+          <div className="pnl-tabs" role="tablist" aria-label="Vælg PnL-kort">
+            <button type="button" role="tab" aria-selected={tab === 'open'} className={cn(tab === 'open' && 'is-active')} onClick={() => setTab('open')}>
+              <Radio size={14} /> Igangværende <span>{positions.length}</span>
+            </button>
+            <button type="button" role="tab" aria-selected={tab === 'closed'} className={cn(tab === 'closed' && 'is-active')} onClick={() => setTab('closed')}>
+              <History size={14} /> Færdige <span>{trades.length}</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {tab === 'open' && (
+      {showingSingle && focusedPosition && (
+        <div className="grid gap-3">
+          <div className="pnl-grid is-single mx-auto w-full">
+            <OpenCard position={focusedPosition} live={marks[focusedPosition.marketId] ?? focusedPosition.entry} now={now} />
+          </div>
+          <div className="pnl-focus-controls">
+            {onUpdateStops && (
+              <div className="grid gap-2">
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="field min-w-[120px] flex-1">
+                    <span className="field-label">Stop-loss (SL)</span>
+                    <input
+                      className="paper-input"
+                      inputMode="decimal"
+                      value={slText}
+                      placeholder="Tom = fjern"
+                      onChange={e => { setSlText(e.target.value); setStopError(''); setStopSaved(false); }}
+                    />
+                  </label>
+                  <label className="field min-w-[120px] flex-1">
+                    <span className="field-label">Take-profit (TP)</span>
+                    <input
+                      className="paper-input"
+                      inputMode="decimal"
+                      value={tpText}
+                      placeholder="Tom = fjern"
+                      onChange={e => { setTpText(e.target.value); setStopError(''); setStopSaved(false); }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="gold-action h-[36px] px-3"
+                    disabled={!!focusedPosition.closing}
+                    onClick={saveStops}
+                  >
+                    {stopSaved ? <><Check size={14} /> Gemt</> : 'Gem SL/TP'}
+                  </button>
+                </div>
+                {stopError && <p className="notice bad">{stopError}</p>}
+              </div>
+            )}
+            {onSelectMarket && (
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] text-muted">
+                  Indgang {formatPrice(focusedPosition.entry, focusedPosition.decimals)}
+                  {focusedPosition.liq !== null ? ` · Liq. ${formatPrice(focusedPosition.liq, focusedPosition.decimals)}` : ''}
+                </span>
+                <button
+                  type="button"
+                  className="ghost-btn inline-flex items-center gap-1.5"
+                  onClick={() => { onSelectMarket(focusedPosition.marketId, Math.floor(focusedPosition.openedAt / 1000)); onClose(); }}
+                >
+                  <CandlestickChart size={14} /> Åbn på grafen
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {showingSingle && focusedTrade && (
+        <div className="grid gap-3">
+          <div className="pnl-grid is-single mx-auto w-full">
+            <ClosedCard trade={focusedTrade} />
+          </div>
+          {onSelectMarket && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                className="ghost-btn inline-flex items-center gap-1.5"
+                onClick={() => { onSelectMarket(focusedTrade.marketId, Math.floor(focusedTrade.openedAt / 1000)); onClose(); }}
+              >
+                <CandlestickChart size={14} /> Se handel på grafen
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {!showingSingle && tab === 'open' && (
         positions.length === 0 ? (
           <EmptyCards art={bullArt} text="Ingen åbne positioner endnu." hint="Åbn en paper-position, så dukker dens live PnL-kort op her." />
         ) : (
           <div className={cn('pnl-grid', positions.length === 1 && 'is-single')}>
-            {positions.map(p => <OpenCard key={p.id} position={p} live={(marks[p.marketId] ?? p.entry)} now={now} />)}
+            {positions.map(p => (
+              <div key={p.id} className="cursor-pointer" onClick={() => setActiveFocus({ kind: 'open', id: p.id })} title="Tryk for at åbne kort og rette SL/TP">
+                <OpenCard position={p} live={marks[p.marketId] ?? p.entry} now={now} />
+              </div>
+            ))}
           </div>
         )
       )}
-      {tab === 'closed' && (
+      {!showingSingle && tab === 'closed' && (
         trades.length === 0 ? (
           <EmptyCards art={bearArt} text="Ingen afsluttede handler endnu." hint="Når en position lukkes, kommer dens endelige resultatkort her." />
         ) : (
           <div className={cn('pnl-grid', trades.length === 1 && 'is-single')}>
-            {trades.map(t => <ClosedCard key={t.id} trade={t} />)}
+            {trades.map(t => (
+              <div key={t.id} className="cursor-pointer" onClick={() => setActiveFocus({ kind: 'closed', id: t.id })} title="Tryk for at se detaljekort">
+                <ClosedCard trade={t} />
+              </div>
+            ))}
           </div>
         )
       )}
@@ -127,7 +292,11 @@ function OpenCard({ position: p, live, now }: { position: Position; live: number
       </dl>
       <div className="pnl-card-bottom">
         <span><Clock3 size={11} /> {duration(p.openedAt, now)}</span>
-        <span>{p.liq !== null ? `Liq. ${formatPrice(p.liq, p.decimals)}` : 'Spot · 1x'}</span>
+        <span>
+          {p.sl !== null || p.tp !== null
+            ? `${p.sl !== null ? `SL ${formatPrice(p.sl, p.decimals)}` : ''}${p.sl !== null && p.tp !== null ? ' · ' : ''}${p.tp !== null ? `TP ${formatPrice(p.tp, p.decimals)}` : ''}`
+            : p.liq !== null ? `Liq. ${formatPrice(p.liq, p.decimals)}` : 'Spot · 1x'}
+        </span>
       </div>
     </article>
   );

@@ -9,10 +9,13 @@ import DrawingToolbar from './components/DrawingToolbar';
 import MarketInsights from './components/MarketInsights';
 import MarketBrowserModal from './components/MarketBrowserModal';
 import AlertsPanel, { type PriceAlert } from './components/AlertsPanel';
-import PaperDock, { type PaperOrderDraft } from './components/PaperDock';
+import PaperDock, { type PaperOrderDraft, type PaperTab } from './components/PaperDock';
 import BottomPanel, { type BottomTab } from './components/BottomPanel';
+import FundingOverview from './components/FundingOverview';
+import ArbitrageScanner from './components/ArbitrageScanner';
+import ArbitrageBotPanel from './components/ArbitrageBotPanel';
 import AccountHub from './components/AccountHub';
-import PnlCards from './components/PnlCards';
+import PnlCards, { type PnlCardFocus } from './components/PnlCards';
 import Toasts, { type Toast } from './components/Toasts';
 import { DEFAULT_MARKET, parseMarketId, type Kline, type Ticker24h } from './lib/aster';
 import type { DrawingTool } from './lib/drawings';
@@ -32,6 +35,7 @@ import { markersFor } from './lib/tradeMarkers';
 import { useUniverse } from './hooks/useUniverse';
 import { usePaper } from './hooks/usePaper';
 import { usePineBot, type BotAccountApi } from './hooks/usePineBot';
+import { useArbitrageBot } from './hooks/useArbitrageBot';
 
 const defaultFavorites = ['BTC', 'ETH', 'SOL', 'ASTER', 'XRP', 'BNB'].map(s => `futures:${s}USDT`).concat('spot:ASTERUSDT');
 const ALL_INTERVALS = ['1m', '3m', '5m', '15m', '30m', '1h', '4h', '1d', '1w'];
@@ -39,7 +43,7 @@ const EXTERNAL_INTERVALS = ['1d', '1w'];
 const shortcuts: Record<string, DrawingTool> = {
   v: 'select', t: 'trendline', h: 'hline', r: 'rect', f: 'fib', l: 'long', s: 'short', x: 'text', b: 'brush', m: 'measure',
 };
-const BOTTOM_TABS: BottomTab[] = ['handel', 'marked', 'pine'];
+const BOTTOM_TABS: BottomTab[] = ['handel', 'marked', 'pine', 'funding', 'arbitrage', 'arbbot'];
 
 export default function App() {
   const [selectedId, setSelectedId] = usePreference('tradepulse-selected-v1', DEFAULT_MARKET.id);
@@ -63,7 +67,9 @@ export default function App() {
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [paperOpen, setPaperOpen] = useState(false);
   const [paperDraft, setPaperDraft] = useState<PaperOrderDraft | null>(null);
+  const [paperTabReq, setPaperTabReq] = useState<{ tab: PaperTab; seq: number } | null>(null);
   const [cardsOpen, setCardsOpen] = useState(false);
+  const [cardFocus, setCardFocus] = useState<PnlCardFocus | null>(null);
   const [hub, setHub] = useState<'konto' | 'liga' | null>(null);
   const [badgeTab, setBottomTab] = usePreference<BottomTab>('tradepulse-bottom-tab-v1', 'handel');
   const bottomTab: BottomTab = BOTTOM_TABS.includes(badgeTab) ? badgeTab : 'handel';
@@ -146,7 +152,7 @@ export default function App() {
   }
 
   const universe = useUniverse(selectedId, checkAlerts);
-  const { markets, primaries, primaryByAsset, market, ticker, tickers, premium, funding, fundingAt, openInterestUsd, marketMap, stream, quotesAt, dkk, extAt, extError, externalMeta } = universe;
+  const { markets, primaries, market, ticker, tickers, premium, funding, fundingAt, openInterestUsd, marketMap, stream, quotesAt, dkk, extAt, extError, externalMeta } = universe;
   marketMapRef.current = marketMap;
 
   const markPrice = market.marketType === 'futures' ? (premium?.markPrice ?? ticker?.close) : ticker?.close;
@@ -158,6 +164,17 @@ export default function App() {
   const usingLeague = scope === 'league' && !!user;
   const activePaper = usingLeague ? leaguePaper : practice;
   const activeScope = usingLeague ? 'league' : 'practice';
+
+  // Separat FundingRate Arbitrage-scanner (kun Aster, Lighter, Hyperliquid) & Liga-finansieret Arbitrage-bot.
+  const scannerActive = bottomTab === 'funding' || bottomTab === 'arbitrage' || bottomTab === 'arbbot';
+  const arbBot = useArbitrageBot({
+    userId: user?.id ?? null,
+    season,
+    scannerActive,
+    leagueTransfer: leaguePaper.transfer,
+    notify,
+  });
+  const totalLeagueEquityUsd = leaguePaper.equity + arbBot.equityUsd;
 
   // Grønne/røde pile for egne handler på det viste marked.
   const tradeMarkers = useMemo(
@@ -207,8 +224,8 @@ export default function App() {
   }, [user, season]);
 
   // ── Firebase-deling af liga-trades ────────────────────────────────────────
-  const leagueSnapRef = useRef({ user, season, account: leaguePaper.account, equity: leaguePaper.equity, rate: dkk.rate });
-  leagueSnapRef.current = { user, season, account: leaguePaper.account, equity: leaguePaper.equity, rate: dkk.rate };
+  const leagueSnapRef = useRef({ user, season, account: leaguePaper.account, equity: totalLeagueEquityUsd, rate: dkk.rate });
+  leagueSnapRef.current = { user, season, account: leaguePaper.account, equity: totalLeagueEquityUsd, rate: dkk.rate };
   const lastCardKeyRef = useRef('');
 
   const publishLeagueCard = useCallback(async () => {
@@ -243,12 +260,12 @@ export default function App() {
     return () => unsubscribe?.();
   }, [user, season]);
 
-  // Publicér dit kort, når kontoen ændrer sig (ny handel eller lukket position).
+  // Publicér dit kort, når kontoen eller arbitrage-botten ændrer sig.
   useEffect(() => {
     if (!user) return;
     const timer = window.setTimeout(() => { void publishLeagueCard(); }, 1200);
     return () => window.clearTimeout(timer);
-  }, [user, season, leaguePaper.account, publishLeagueCard]);
+  }, [user, season, leaguePaper.account, arbBot.state.balanceUsd, arbBot.state.trades.length, publishLeagueCard]);
 
   // Hjerteslag: hold formuen opdateret hos de andre, også uden nye handler.
   useEffect(() => {
@@ -296,6 +313,42 @@ export default function App() {
     chartMarketKey: marketKey, chartMarketLabel: `${market.base}/${market.quote} · ${effectiveInterval}`,
     market, interval: effectiveInterval, getCandles, barRev, replayActive, notify,
   });
+
+  const openPaperOn = useCallback((tab?: PaperTab) => {
+    if (tab) setPaperTabReq({ tab, seq: Date.now() + Math.random() });
+    setPaperOpen(true);
+  }, []);
+
+  const openCards = useCallback((target?: PnlCardFocus | null) => {
+    setCardFocus(target ?? null);
+    setCardsOpen(true);
+  }, []);
+
+  const focusTradeOnChart = useCallback((id: string, timeSec?: number) => {
+    setSelectedId(id);
+    if (timeSec !== undefined && Number.isFinite(timeSec)) {
+      chart.current?.focusTime(id, timeSec);
+    }
+    const stage = document.querySelector('.chart-stage');
+    if (stage instanceof HTMLElement) {
+      stage.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [setSelectedId]);
+
+  const updateStopsChecked = useCallback((positionId: string, sl: number | null, tp: number | null) => {
+    const pos = activePaper.account.positions.find(p => p.id === positionId);
+    if (!pos || pos.closing) {
+      notify('Position ikke længere åben', 'Kun positioner, der ikke er ved at lukke, kan få ændret SL/TP.');
+      return;
+    }
+    const error = paper.validateStops(pos, sl, tp);
+    if (error) {
+      notify('Ugyldige SL/TP-niveauer', error);
+      return;
+    }
+    activePaper.updateStops(positionId, sl, tp);
+    notify('Position opdateret', `SL/TP opdateret på ${pos.base}/${pos.quote}.`);
+  }, [activePaper, notify]);
 
   const heatmapSupported = market.marketType === 'futures';
   const activePositionForMarket = useMemo(
@@ -466,20 +519,7 @@ export default function App() {
               setPaperDraft({ id: Date.now() + Math.random(), ...draft });
               setPaperOpen(true);
             }}
-            onUpdatePositionStops={(positionId, sl, tp) => {
-              const pos = activePaper.account.positions.find(p => p.id === positionId);
-              if (!pos || pos.closing) {
-                notify('Position ikke længere åben', 'Kun positioner, der ikke er ved at lukke, kan få ændret SL/TP.');
-                return;
-              }
-              const error = paper.validateStops(pos, sl, tp);
-              if (error) {
-                notify('Ugyldige SL/TP-niveauer', error);
-                return;
-              }
-              activePaper.updateStops(positionId, sl, tp);
-              notify('Position opdateret', `SL/TP opdateret på ${pos.base}/${pos.quote}.`);
-            }}
+            onUpdatePositionStops={updateStopsChecked}
             onQuickAlert={(price) => {
               const ref = ticker?.close ?? premium?.markPrice ?? price;
               const condition = price >= ref ? 'above' : 'below';
@@ -510,17 +550,20 @@ export default function App() {
           <BottomPanel
             tab={bottomTab}
             onTab={setBottomTab}
+            arbRunning={arbBot.state.enabled}
+            arbOpenCount={arbBot.state.positions.length}
+            arbReadyCount={arbBot.summary.opportunities.filter(o => o.qualifies).length}
             account={activePaper.account}
             marks={activePaper.marks}
             scope={activeScope}
             canSwitchScope={!!user}
             onScope={setScope}
             season={usingLeague ? league.seasonLabel(season) : undefined}
-            onOpenPaper={() => setPaperOpen(true)}
-            onOpenCards={() => setCardsOpen(true)}
-            onSelectMarket={(id) => {
-              setSelectedId(primaryByAsset.get(marketMap.get(id)?.assetKey ?? '') ?? id);
-            }}
+            onOpenPaper={openPaperOn}
+            onOpenCards={openCards}
+            onSelectMarket={focusTradeOnChart}
+            onUpdateStops={updateStopsChecked}
+            onClosePosition={activePaper.closeManual}
             marketKey={marketKey}
             getCandles={getCandles}
             barRev={barRev}
@@ -530,6 +573,39 @@ export default function App() {
               leverageAllowed: market.marketType === 'futures',
               onStartBot: pineBot.startBot, onStopBot: pineBot.stopBot,
             }}
+            fundingView={(
+              <FundingOverview
+                markets={markets}
+                tickers={tickers}
+                funding={funding}
+                fundingAt={fundingAt}
+                dexListings={arbBot.listings}
+                scanning={arbBot.scanning}
+                now={now}
+                onRefresh={() => void arbBot.runScan({ forceBooks: false, allowTrade: arbBot.state.enabled })}
+                onSelectMarket={(id) => focusTradeOnChart(id)}
+              />
+            )}
+            arbitrageView={(
+              <ArbitrageScanner
+                arb={arbBot}
+                now={now}
+                onSelectMarket={(id) => focusTradeOnChart(id)}
+                onOpenBot={() => setBottomTab('arbbot')}
+              />
+            )}
+            arbBotView={(
+              <ArbitrageBotPanel
+                arb={arbBot}
+                leagueFreeUsd={leaguePaper.free}
+                dkkRate={dkk.rate}
+                seasonLabel={league.seasonLabel(season)}
+                username={user?.username ?? null}
+                now={now}
+                onOpenAuth={() => setHub('konto')}
+                onOpenScanner={() => setBottomTab('arbitrage')}
+              />
+            )}
           >
             <MarketInsights markets={markets} funding={funding} fundingAt={fundingAt} />
           </BottomPanel>
@@ -605,6 +681,7 @@ export default function App() {
         onScope={setScope}
         league={usingLeague ? { season: league.seasonLabel(season), resetLabel: league.resetLabel(season), startDkk: league.LEAGUE_START_DKK, rate: dkk.rate } : null}
         draft={paperDraft}
+        requestedTab={paperTabReq}
         onMarket={activePaper.placeMarket}
         onLimit={activePaper.placeLimit}
         onClosePosition={activePaper.closeManual}
@@ -621,7 +698,8 @@ export default function App() {
           rate={dkk.rate}
           rateDate={dkk.date}
           account={leaguePaper.account}
-          equityUsd={leaguePaper.equity}
+          equityUsd={totalLeagueEquityUsd}
+          arbEquityUsd={arbBot.equityUsd}
           cloudCards={cloudCards}
           cloudState={cloudState}
           publishError={publishError}
@@ -630,7 +708,17 @@ export default function App() {
           onClose={() => setHub(null)}
         />
       )}
-      {cardsOpen && <PnlCards account={activePaper.account} marks={activePaper.marks} accountLabel={activeAccountLabel} onClose={() => setCardsOpen(false)} />}
+      {cardsOpen && (
+        <PnlCards
+          account={activePaper.account}
+          marks={activePaper.marks}
+          accountLabel={activeAccountLabel}
+          focus={cardFocus}
+          onUpdateStops={updateStopsChecked}
+          onSelectMarket={focusTradeOnChart}
+          onClose={() => { setCardsOpen(false); setCardFocus(null); }}
+        />
+      )}
       <Toasts toasts={toasts} onDismiss={dismissToast} />
       <span className="sr-only" aria-live="polite">Aktivt marked {market.base}/{market.quote}. {dkk.rate ? `USD/DKK ${formatPrice(dkk.rate, 4)}` : ''}</span>
     </div>

@@ -932,7 +932,7 @@ export function pineToChart(outcome: PineOutcome, candles: Kline[], key: string)
       legend: Number.isFinite(last) ? `${plots[0].title}: ${(last as number).toLocaleString('da-DK', { maximumFractionDigits: 4 })}` : '',
       levels,
       series: plots.map(p => ({
-        kind: 'line' as const, color: p.color,
+        kind: 'line' as const, label: p.title, color: p.color,
         data: p.values.map((v, i) => (Number.isFinite(v) ? { time: candles[i].time, value: v } : null)).filter((x): x is Point => !!x),
       })),
     }];
