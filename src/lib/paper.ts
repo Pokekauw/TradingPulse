@@ -215,6 +215,42 @@ export function setFees(acc: Account, taker: number, maker: number): Account {
   return { ...acc, takerFee: taker, makerFee: maker };
 }
 
+/** Flytter paper-midler ind i eller ud af kontoens wallet (f.eks. til/fra FR Arbitrage-botten). */
+export function transferWallet(
+  acc: Account,
+  marks: Record<string, number>,
+  delta: number,
+  note: string,
+  now = Date.now(),
+): { account: Account; ok: boolean; error?: string } {
+  if (!Number.isFinite(delta) || delta === 0) {
+    return { account: acc, ok: false, error: 'Indtast et gyldigt beløb over 0.' };
+  }
+  if (delta < 0) {
+    const free = Math.max(0, freeFunds(acc, marks));
+    if (Math.abs(delta) > free + 1e-6) {
+      return { account: acc, ok: false, error: `Ikke nok fri margin (${free.toFixed(2)} USD tilgængelig).` };
+    }
+    const actual = Math.min(Math.abs(delta), free);
+    return {
+      ok: true,
+      account: {
+        ...acc,
+        wallet: Math.max(0, acc.wallet - actual),
+        log: addLog(acc.log, { time: now, tone: 'info', text: note }),
+      },
+    };
+  }
+  return {
+    ok: true,
+    account: {
+      ...acc,
+      wallet: acc.wallet + delta,
+      log: addLog(acc.log, { time: now, tone: 'info', text: note }),
+    },
+  };
+}
+
 export function markClosing(acc: Account, id: string, reason: CloseReason): Account {
   return { ...acc, positions: acc.positions.map(p => (p.id === id ? { ...p, closing: reason } : p)) };
 }
@@ -534,6 +570,13 @@ function finishClose(
   };
 }
 
+/** Parser et valgfrit pris-input (SL/TP). Tom streng fjerner niveauet. */
+export function parseOptionalPrice(raw: string): { valid: boolean; value: number | null } {
+  if (!raw.trim()) return { valid: true, value: null };
+  const value = Number(raw.trim().replace(',', '.'));
+  return Number.isFinite(value) && value > 0 ? { valid: true, value } : { valid: false, value: null };
+}
+
 /** Validerer SL/TP i forhold til positionens retning og likvideringspris. */
 export function validateStops(p: Position, sl: number | null, tp: number | null): string | null {
   if (sl !== null && (!Number.isFinite(sl) || sl <= 0)) return 'Stop-loss skal være en pris over 0.';
@@ -694,31 +737,56 @@ export function tick(
   return { account: { ...cur, positions: next }, requests };
 }
 
-export function overlaysFor(acc: Account, marketId: string, now = Date.now()): Drawing[] {
+export function overlaysFor(acc: Account, marketId: string, _now = Date.now()): Drawing[] {
   const out: Drawing[] = [];
-  const t0 = Math.floor(now / 1000);
   for (const p of acc.positions) {
     if (p.marketId !== marketId) continue;
     const start = Math.floor(p.openedAt / 1000);
-    if (p.tp !== null && p.sl !== null) {
-      const end = Math.max(t0 + 1800, start + 1800);
+    const sideLabel = `${p.side === 'long' ? 'LONG' : 'SHORT'} ${p.leverage}x`;
+    out.push({
+      id: `paper-${p.id}`,
+      type: 'hline',
+      color: '#e8eaf0',
+      lineWidth: 1,
+      visible: true,
+      text: sideLabel,
+      points: [{ time: start, price: p.entry }],
+    });
+    if (p.tp !== null) {
       out.push({
-        id: `paper-${p.id}`,
-        type: p.side,
-        color: '#e8eaf0',
+        id: `paper-tp-${p.id}`,
+        type: 'hline',
+        color: '#23cfa1',
         lineWidth: 1,
+        dashed: true,
         visible: true,
-        points: [
-          { time: start, price: p.entry },
-          { time: end, price: p.tp },
-          { time: end, price: p.sl },
-        ],
+        text: 'TP',
+        points: [{ time: start, price: p.tp }],
       });
-    } else {
-      out.push({ id: `paper-${p.id}`, type: 'hline', color: '#e8eaf0', lineWidth: 1, visible: true, points: [{ time: start, price: p.entry }] });
+    }
+    if (p.sl !== null) {
+      out.push({
+        id: `paper-sl-${p.id}`,
+        type: 'hline',
+        color: '#ff6375',
+        lineWidth: 1,
+        dashed: true,
+        visible: true,
+        text: 'SL',
+        points: [{ time: start, price: p.sl }],
+      });
     }
     if (p.liq !== null) {
-      out.push({ id: `paper-liq-${p.id}`, type: 'hline', color: '#ff5c7a', lineWidth: 1, visible: true, points: [{ time: start, price: p.liq }] });
+      out.push({
+        id: `paper-liq-${p.id}`,
+        type: 'hline',
+        color: '#ff9451',
+        lineWidth: 1,
+        dashed: true,
+        visible: true,
+        text: 'LIQ',
+        points: [{ time: start, price: p.liq }],
+      });
     }
   }
   for (const o of acc.orders) {
@@ -728,7 +796,9 @@ export function overlaysFor(acc: Account, marketId: string, now = Date.now()): D
       type: 'hline',
       color: '#38d4f0',
       lineWidth: 1,
+      dashed: true,
       visible: true,
+      text: 'LIMIT',
       points: [{ time: Math.floor(o.createdAt / 1000), price: o.limit }],
     });
   }

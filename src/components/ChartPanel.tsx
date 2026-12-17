@@ -60,7 +60,7 @@ import { externalMeta, getExternalBars, subscribeExternalQuote, type ExtQuote } 
 import type { Position } from '../lib/paper';
 import type { PineChart } from '../lib/pine';
 import type { TradeMarker } from '../lib/tradeMarkers';
-import { computeIndicators, type IndicatorKey, type IndicatorSettings, type ProfileSpec } from '../lib/technicals';
+import { alignSeriesToTimes, computeIndicators, type IndicatorKey, type IndicatorSettings, type ProfileSpec } from '../lib/technicals';
 import { cn } from '../utils/cn';
 
 export type ChartType = 'candles' | 'line' | 'area';
@@ -147,6 +147,7 @@ export interface ChartCommands {
   deselect: () => void;
   resetView: () => void;
   toggleReplay: () => void;
+  focusTime: (marketId: string, timeSec: number) => void;
 }
 
 function colorWithAlpha(color: string, alpha: number): string {
@@ -301,7 +302,18 @@ export default function ChartPanel({
   }, []);
   const overlayRef = useRef(new Map<string, ISeriesApi<'Line'>>());
   const profileRef = useRef<ProfileSpec | null>(null);
+  const pendingFocusRef = useRef<{ marketId: string; timeSec: number } | null>(null);
+  const lastIndTickRef = useRef(0);
+  const candleTimes = useMemo(() => candlesRef.current.map(c => c.time), [indTick]);
   const indData = useMemo(() => computeIndicators(candlesRef.current, indicators), [indTick, indicators]);
+  const allPanes = useMemo(() => {
+    const lastT = candleTimes.length ? candleTimes[candleTimes.length - 1] : Infinity;
+    const pinePanes = (pine?.panes ?? []).map(pane => ({
+      ...pane,
+      series: pane.series.map(se => ({ ...se, data: se.data.filter(pt => pt.time <= lastT) })),
+    }));
+    return [...indData.panes, ...pinePanes];
+  }, [indData.panes, pine?.panes, candleTimes]);
 
   // Heatmap state/refs (kun likvidationer — ingen ordrebog)
   const liveLiqsRef = useRef<LiquidationEvent[]>([]);
@@ -361,6 +373,7 @@ export default function ChartPanel({
     pine,
     onCandles,
     onReplayState,
+    onNotify,
   });
   propsRef.current = {
     market,
@@ -381,6 +394,7 @@ export default function ChartPanel({
     pine,
     onCandles,
     onReplayState,
+    onNotify,
   };
 
   const decimals = market.decimals;
@@ -742,12 +756,55 @@ export default function ChartPanel({
     }
   }, []);
 
+  // Centrér grafen omkring et bestemt handelstidspunkt (eller nulstil hvis tæt på nutiden).
+  const applyFocusTime = useCallback((timeSec: number, notifyIfOlder = true) => {
+    const chart = chartRef.current;
+    const data = candlesRef.current;
+    if (!chart || data.length === 0) return;
+    const lastIdx = data.length - 1;
+    let idx = lastIdx;
+    for (let i = 0; i < data.length; i++) {
+      if (data[i].time >= timeSec) { idx = i; break; }
+    }
+    const older = timeSec < data[0].time - intervalToSeconds(propsRef.current.interval);
+    if (older) {
+      idx = 0;
+      if (notifyIfOlder) {
+        propsRef.current.onNotify?.(
+          'Ældre handel',
+          'Handlen ligger før de seneste hentede barer. Skift til en højere timeframe (f.eks. 1h eller 4h) for at se den.',
+        );
+      }
+    }
+    const from = Math.max(-2, idx - 55);
+    const to = lastIdx - idx <= 20 ? lastIdx + 9 : Math.min(lastIdx + 9, idx + 45);
+    viewGenRef.current++;
+    chart.priceScale('right').applyOptions({ autoScale: true });
+    try {
+      chart.timeScale().setVisibleLogicalRange({ from, to });
+    } catch {
+      resetViewToLatest();
+    }
+    scheduleRender();
+    wrapperRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [resetViewToLatest, scheduleRender]);
+
   // Eksponér kommandoer til toolbar/shortcuts
   useEffect(() => {
     commandRef.current = {
       toggleReplay: () => replayActionsRef.current.toggle(),
       resetView: () => {
+        pendingFocusRef.current = null;
         resetViewToLatest();
+      },
+      focusTime: (marketId: string, timeSec: number) => {
+        if (marketId === propsRef.current.market.id && candlesRef.current.length > 0 && !needsResetRef.current) {
+          pendingFocusRef.current = null;
+          applyFocusTime(timeSec);
+        } else {
+          pendingFocusRef.current = { marketId, timeSec };
+          wrapperRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
       },
       undo: () => {
         setUndoStack((stack) => {
@@ -786,7 +843,7 @@ export default function ChartPanel({
     return () => {
       commandRef.current = null;
     };
-  }, [commandRef, commitDrawings, resetViewToLatest, scheduleRender]);
+  }, [applyFocusTime, commandRef, commitDrawings, resetViewToLatest, scheduleRender]);
 
   // ─── Byg chart-serier ──────────────────────────────────────────────────────
   const buildSeries = useCallback((preserveRange = true) => {
@@ -879,10 +936,17 @@ export default function ChartPanel({
     }
   }, [resetViewToLatest, scheduleRender]);
 
-  // Nulstil indData-tick ved markedsskift så gamle indikator-overlays aldrig genbruges.
+  // Nulstil indData-tick og synkroniseret prisakse-bredde ved markedsskift så gamle indikator-overlays aldrig genbruges.
   useEffect(() => {
+    chartRef.current?.priceScale('right').applyOptions({ minimumWidth: 74 });
     setIndTick(t => t + 1);
   }, [market.id, interval]);
+
+  useEffect(() => {
+    if (allPanes.length === 0) {
+      chartRef.current?.priceScale('right').applyOptions({ minimumWidth: 74 });
+    }
+  }, [allPanes.length]);
 
   // ─── Opret chart én gang ───────────────────────────────────────────────────
   useEffect(() => {
@@ -1042,10 +1106,18 @@ export default function ChartPanel({
       }
       if (shouldReset) needsResetRef.current = true;
       candlesRef.current = data;
-      buildSeries(!shouldReset);
+      const pendingFocus = pendingFocusRef.current;
+      const hasPendingFocus = !!pendingFocus && pendingFocus.marketId === propsRef.current.market.id;
+      if (hasPendingFocus) needsResetRef.current = false;
+      buildSeries(!shouldReset || hasPendingFocus);
+      if (hasPendingFocus && pendingFocus) {
+        if (isFresh) pendingFocusRef.current = null;
+        window.requestAnimationFrame(() => applyFocusTime(pendingFocus.timeSec, isFresh));
+      }
       if (isFirstFresh) hasFresh = true;
       setLegend(data[data.length - 1]);
       setCandleVersion(v => v + 1);
+      lastIndTickRef.current = Date.now();
       setIndTick(t => t + 1);
       setError(null);
       setLoading(false);
@@ -1129,8 +1201,15 @@ export default function ChartPanel({
       if (!hoveredBar.current || hoveredBar.current === k.time) setLegend(k);
       if (newBar || closed) {
         setCandleVersion(v => v + 1);
+        lastIndTickRef.current = Date.now();
         setIndTick(t => t + 1);
         propsRef.current.onCandles?.(arr.slice(), 'bar');
+      } else {
+        const nowMs = Date.now();
+        if (nowMs - lastIndTickRef.current >= 1000) {
+          lastIndTickRef.current = nowMs;
+          setIndTick(t => t + 1);
+        }
       }
       scheduleRender();
     };
@@ -1186,7 +1265,7 @@ export default function ChartPanel({
       window.clearTimeout(start);
       unsubscribe();
     };
-  }, [market.id, market.provider, market.marketType, market.symbol, market.base, market.quote, interval, reloadKey, buildSeries, clearAllSeries, scheduleRender]);
+  }, [market.id, market.provider, market.marketType, market.symbol, market.base, market.quote, interval, reloadKey, applyFocusTime, buildSeries, clearAllSeries, scheduleRender]);
 
   // ─── Replay: afspil historik, step og test Pine undervejs ───────────────────
   function stopReplayTicker() {
@@ -1564,12 +1643,19 @@ export default function ChartPanel({
         });
         map.set(spec.key, series);
       } else {
-        series.applyOptions({ color: spec.color, lineWidth: spec.lineWidth });
+        series.applyOptions({
+          color: spec.color,
+          lineWidth: spec.lineWidth,
+          priceFormat: { type: 'price', precision: decimals, minMove: Math.pow(10, -decimals) },
+        });
       }
-      series.setData(spec.data.filter(p => p.time <= lastVisibleT).map(p => ({ time: p.time as UTCTimestamp, value: p.value })));
+      const aligned = alignSeriesToTimes(candleTimes, spec.data.filter(p => p.time <= lastVisibleT));
+      series.setData(
+        aligned.map(p => (p.value === undefined ? { time: p.time as UTCTimestamp } : { time: p.time as UTCTimestamp, value: p.value })),
+      );
     }
     scheduleRender();
-  }, [indData, pine, decimals, scheduleRender]);
+  }, [indData, candleTimes, pine, decimals, scheduleRender]);
 
   // Genopbyg serier ved chartType / showVolume-skift (bevar zoom, medmindre nyt asset er på vej)
   useEffect(() => {
@@ -2633,9 +2719,16 @@ export default function ChartPanel({
         </div>
       )}
     </div>
-      {[...indData.panes, ...(pine?.panes ?? []).map(pane => ({ ...pane, series: pane.series.map(se => ({ ...se, data: se.data.filter(pt => pt.time <= (candlesRef.current[candlesRef.current.length - 1]?.time ?? Infinity)) })) }))].map(pane => (
-        <IndicatorPane key={pane.key} pane={pane} mainChart={chartRef}
-          onClose={pane.key.startsWith('pine') ? undefined : () => onToggleIndicator(pane.key as IndicatorKey)} />
+      {allPanes.map(pane => (
+        <IndicatorPane
+          key={pane.key}
+          pane={pane}
+          times={candleTimes}
+          mainChart={chartRef}
+          mainSeries={mainSeriesRef}
+          syncKey={`${market.id}|${interval}`}
+          onClose={pane.key.startsWith('pine') ? undefined : () => onToggleIndicator(pane.key as IndicatorKey)}
+        />
       ))}
     </div>
   );

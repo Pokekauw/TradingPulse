@@ -7,7 +7,8 @@ import * as paper from '../lib/paper';
 import type { Account, CloseReason, Depth, OrderInput, Quote, Side, Kind } from '../lib/paper';
 import { cn } from '../utils/cn';
 
-type Tab = 'ticket' | 'positions' | 'orders' | 'history' | 'account';
+export type PaperTab = 'ticket' | 'positions' | 'orders' | 'history' | 'account';
+type Tab = PaperTab;
 
 interface LeagueInfo {
   season: string;
@@ -36,6 +37,7 @@ interface Props {
   onScope?: (scope: 'practice' | 'league') => void;
   league?: LeagueInfo | null;
   draft?: PaperOrderDraft | null;
+  requestedTab?: { tab: PaperTab; seq: number } | null;
   onMarket: (input: OrderInput) => Promise<string | null>;
   onLimit: (input: OrderInput) => Promise<string | null>;
   onClosePosition: (id: string) => void;
@@ -49,16 +51,12 @@ const num = (s: string) => {
   const v = parseFloat(s.replace(',', '.'));
   return Number.isFinite(v) && v > 0 ? v : null;
 };
-const parseOptionalPrice = (s: string): { valid: boolean; value: number | null } => {
-  if (!s.trim()) return { valid: true, value: null };
-  const value = Number(s.trim().replace(',', '.'));
-  return Number.isFinite(value) && value > 0 ? { valid: true, value } : { valid: false, value: null };
-};
+const parseOptionalPrice = paper.parseOptionalPrice;
 const signed = (v: number, d = 2) => `${v >= 0 ? '+' : '−'}${formatPrice(Math.abs(v), d)}`;
 const tone = (v: number) => (v >= 0 ? 'text-positive' : 'text-negative');
 
 export default function PaperDock({
-  open, onDismiss, market, account, marks, quote, book, scope, scopeAvailable, onScope, league, draft,
+  open, onDismiss, market, account, marks, quote, book, scope, scopeAvailable, onScope, league, draft, requestedTab,
   onMarket, onLimit, onClosePosition, onUpdateStops, onCancelOrder, onReset, onFees,
 }: Props) {
   const [tab, setTab] = useState<Tab>('ticket');
@@ -113,6 +111,10 @@ export default function PaperDock({
     }
     setMessage(null);
   }, [draft, spot, market.decimals]);
+
+  useEffect(() => {
+    if (requestedTab) setTab(requestedTab.tab);
+  }, [requestedTab]);
 
   useEffect(() => {
     if (kind === 'limit' && !limit && Number.isFinite(mid)) setLimit(mid.toFixed(market.decimals));

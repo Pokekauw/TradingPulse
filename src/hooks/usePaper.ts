@@ -47,6 +47,13 @@ function capitalOf(config?: PaperConfig): number {
   return paper.DEFAULT_START;
 }
 
+function loadSavedAccount(storageKey: string): paper.Account | null {
+  const raw = readSaved<unknown>(storageKey, null);
+  if (!raw || typeof raw !== 'object') return null;
+  // Ligakontoen gemmes også indpakket som { userId, season, account, ... } under samme nøgle.
+  return paper.normalize(raw) ?? paper.normalize((raw as { account?: unknown }).account);
+}
+
 /**
  * Paper-kontoen. Markedsordrer fyldes mod Asters ordrebog (eller syntetisk top-of-book for
  * eksterne instrumenter). Stop, take-profit og likvidering overvåges løbende, og funding
@@ -62,7 +69,7 @@ export function usePaper(
   const storageKey = config?.storageKey ?? DEFAULT_KEY;
   const keyRef = useRef(storageKey);
   const [account, setAccount] = useState<paper.Account>(
-    () => paper.normalize(readSaved<unknown>(storageKey, null)) ?? paper.createAccount(capitalOf(config)),
+    () => loadSavedAccount(storageKey) ?? paper.createAccount(capitalOf(config)),
   );
   const accRef = useRef(account);
   const quotesRef = useRef<Record<string, paper.Quote>>({});
@@ -89,7 +96,7 @@ export function usePaper(
   useEffect(() => {
     if (storageKey === keyRef.current) return;
     keyRef.current = storageKey;
-    const saved = paper.normalize(readSaved<unknown>(storageKey, null));
+    const saved = loadSavedAccount(storageKey);
     const next = saved ?? paper.createAccount(capitalOf(config));
     accRef.current = next;
     setAccount(next);
@@ -267,6 +274,13 @@ export function usePaper(
     commit(paper.setFees(accRef.current, taker, maker));
   }, [commit]);
 
+  const transfer = useCallback((delta: number, note: string): { ok: boolean; error?: string } => {
+    const acc = accRef.current;
+    const res = paper.transferWallet(acc, computeMarks(acc), delta, note, Date.now());
+    if (res.ok) commit(res.account);
+    return { ok: res.ok, error: res.error };
+  }, [commit, computeMarks]);
+
   const overlays = useMemo(() => paper.overlaysFor(account, market.id), [account, market.id]);
 
   return {
@@ -285,5 +299,6 @@ export function usePaper(
     cancelOrder: cancelOrderById,
     resetAccount,
     setFees,
+    transfer,
   };
 }

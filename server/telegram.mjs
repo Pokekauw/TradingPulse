@@ -205,8 +205,91 @@ async function handleTelegramUpdate(update) {
   }
 }
 
+async function handleDexProxy(req, res, url) {
+  if (!allowRate('dex-proxy', 120, 60_000)) {
+    sendJson(res, 429, { error: 'too_many_requests' });
+    return;
+  }
+  let targetUrl = null;
+  let init = { method: 'GET', signal: AbortSignal.timeout(12_000) };
+
+  if (req.method === 'GET' && url.pathname === '/api/dex/lighter/funding-rates') {
+    targetUrl = 'https://mainnet.zklighter.elliot.ai/api/v1/funding-rates';
+  } else if (req.method === 'GET' && url.pathname === '/api/dex/lighter/orderBookDetails') {
+    targetUrl = 'https://mainnet.zklighter.elliot.ai/api/v1/orderBookDetails?filter=perp';
+  } else if (req.method === 'GET' && url.pathname === '/api/dex/lighter/orderBookOrders') {
+    const id = url.searchParams.get('market_id') ?? '';
+    const limit = Number.parseInt(url.searchParams.get('limit') ?? '50', 10);
+    if (!/^\d{1,5}$/.test(id) || !Number.isFinite(limit) || limit < 1 || limit > 100) {
+      sendJson(res, 400, { error: 'invalid_params' });
+      return;
+    }
+    targetUrl = `https://mainnet.zklighter.elliot.ai/api/v1/orderBookOrders?market_id=${id}&limit=${limit}`;
+  } else if (req.method === 'POST' && url.pathname === '/api/dex/hyperliquid/info') {
+    const body = await readJson(req);
+    let forward = null;
+    if (body?.type === 'metaAndAssetCtxs') {
+      forward = { type: 'metaAndAssetCtxs' };
+    } else if (body?.type === 'l2Book' && typeof body.coin === 'string' && /^[A-Za-z0-9]{1,20}$/.test(body.coin)) {
+      forward = { type: 'l2Book', coin: body.coin };
+    }
+    if (!forward) {
+      sendJson(res, 400, { error: 'invalid_request' });
+      return;
+    }
+    targetUrl = 'https://api.hyperliquid.xyz/info';
+    init = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(forward),
+      signal: AbortSignal.timeout(12_000),
+    };
+  } else if (req.method === 'GET' && url.pathname === '/api/dex/aster/premiumIndex') {
+    targetUrl = 'https://fapi.asterdex.com/fapi/v1/premiumIndex';
+  } else if (req.method === 'GET' && url.pathname === '/api/dex/aster/fundingInfo') {
+    targetUrl = 'https://fapi.asterdex.com/fapi/v1/fundingInfo';
+  } else if (req.method === 'GET' && url.pathname === '/api/dex/aster/bookTicker') {
+    targetUrl = 'https://fapi.asterdex.com/fapi/v1/ticker/bookTicker';
+  } else if (req.method === 'GET' && url.pathname === '/api/dex/aster/ticker24hr') {
+    targetUrl = 'https://fapi.asterdex.com/fapi/v1/ticker/24hr';
+  } else if (req.method === 'GET' && url.pathname === '/api/dex/aster/depth') {
+    const sym = url.searchParams.get('symbol') ?? '';
+    const limit = Number.parseInt(url.searchParams.get('limit') ?? '50', 10);
+    if (!/^[A-Z0-9]{2,24}$/.test(sym) || ![5, 10, 20, 50, 100].includes(limit)) {
+      sendJson(res, 400, { error: 'invalid_params' });
+      return;
+    }
+    targetUrl = `https://fapi.asterdex.com/fapi/v1/depth?symbol=${sym}&limit=${limit}`;
+  }
+
+  if (!targetUrl) {
+    sendJson(res, 404, { error: 'not_found' });
+    return;
+  }
+  try {
+    const upstream = await fetch(targetUrl, init);
+    const text = await upstream.text();
+    res.writeHead(upstream.ok ? 200 : upstream.status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(text);
+  } catch {
+    sendJson(res, 502, { error: 'upstream_unavailable' });
+  }
+}
+
 async function handleRequest(req, res) {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+  if (url.pathname.startsWith('/api/dex/')) {
+    try {
+      await handleDexProxy(req, res, url);
+    } catch (error) {
+      sendJson(res, error?.statusCode ?? 400, { error: 'invalid_request' });
+    }
+    return;
+  }
   if (req.method !== 'POST' || !url.pathname.startsWith('/api/telegram/')) {
     sendJson(res, 404, { error: 'not_found' });
     return;

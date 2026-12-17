@@ -41,6 +41,7 @@ export interface Drawing {
   text?: string;
   fontSize?: number;
   fillOpacity?: number;
+  dashed?: boolean;
   locked?: boolean;
   visible?: boolean;
 }
@@ -666,11 +667,15 @@ export function renderDrawing(
     case 'hline': {
       const y = ctx.series.priceToCoordinate(d.points[0].price);
       if (y === null) break;
+      if (d.dashed) g.setLineDash([4, 4]);
       g.beginPath();
       g.moveTo(0, y);
       g.lineTo(ctx.width, y);
       g.stroke();
-      drawPill(g, formatPrice(d.points[0].price, ctx.decimals), ctx.width - 4, y, d.color, '#0b0e14', 'right');
+      g.setLineDash([]);
+      const priceText = formatPrice(d.points[0].price, ctx.decimals);
+      const label = d.text ? `${d.text} ${priceText}` : priceText;
+      drawPill(g, label, ctx.width - 4, y, d.color, '#0b0e14', 'right');
       break;
     }
 
