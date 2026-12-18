@@ -180,6 +180,10 @@ interface TextEditorState {
 const NO_TRADE_MARKERS: TradeMarker[] = [];
 const ENTRY_LONG = '#23cfa1';
 const ENTRY_SHORT = '#ff6375';
+// Live likvidations-bobler fader ud og fjernes efter denne levetid, så de ikke
+// hober sig op og står som røde/grønne prikker i timevis (tidligere blev de
+// aldrig fjernet fra listen og blev liggende med min. 28 % opacity).
+const LIVE_LIQ_LIFETIME_MS = 120_000;
 
 /**
  * Tegner en handelspil på overlay-canvasen. Indgangspile er fyldte og sidder på
@@ -604,7 +608,8 @@ export default function ChartPanel({
           const y = ctx.series.priceToCoordinate(ev.price);
           if (x === null || y === null || x < -20 || x > width + 20 || y < -20 || y > height + 20) continue;
           const age = (now - ev.time) / 1000;
-          const fade = Math.max(0.28, 1 - age / 900);
+          const fade = 1 - age / (LIVE_LIQ_LIFETIME_MS / 1000);
+          if (fade <= 0) continue;
           const radius = Math.max(3.5, Math.min(14, Math.log10(Math.max(100, ev.notional)) * 2.1 - 2));
           const isLongRekt = ev.side === 'SELL';
           const col = isLongRekt ? `rgba(246,70,93,${fade.toFixed(2)})` : `rgba(22,199,132,${fade.toFixed(2)})`;
@@ -1665,14 +1670,33 @@ export default function ChartPanel({
   // ─── Heatmap: Live likvidationer (forceOrder WS) ───────────────────────────
   useEffect(() => {
     if (!effectiveShowLiq || !heatmap.showLiveLiqs) return;
+    // Fjern udløbne bobler løbende, så de aldrende prikker forsvinder igen i stedet for at hobe sig op.
+    const purge = () => {
+      const list = liveLiqsRef.current;
+      if (!list.length) return;
+      const cutoff = Date.now() - LIVE_LIQ_LIFETIME_MS;
+      const before = list.length;
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i].time < cutoff) list.splice(i, 1);
+      }
+      if (list.length !== before) setLiveLiqCount(list.length);
+    };
     const unsub = subscribeLiquidations(market.symbol, (ev) => {
+      purge();
       const list = liveLiqsRef.current;
       list.push(ev);
       if (list.length > 120) list.splice(0, list.length - 120);
       setLiveLiqCount(list.length);
       scheduleRender();
     });
-    return unsub;
+    const ticker = window.setInterval(() => {
+      purge();
+      scheduleRender();
+    }, 4000);
+    return () => {
+      unsub();
+      window.clearInterval(ticker);
+    };
   }, [effectiveShowLiq, heatmap.showLiveLiqs, market.symbol, scheduleRender]);
 
   // ─── Heatmap: Beregn 2D likvidations-model + offscreen canvas ──────────────

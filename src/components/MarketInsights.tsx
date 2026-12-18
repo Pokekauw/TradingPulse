@@ -1,49 +1,19 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ChevronDown, CircleHelp, Info } from 'lucide-react';
 import type { MarketInfo, PremiumIndex } from '../lib/aster';
 import { compareFunding, fetchMood, fetchRanking, fetchSessions, selectAltcoins, summarizeFlows, type Session } from '../lib/insights';
 import { dateTime } from '../lib/cache';
 import { formatFunding, formatPrice } from '../lib/format';
-import { readSaved, save } from '../lib/storage';
 import snapshot from '../data/snapshot.json';
 import Dialog from './Dialog';
+import Gauge from './Gauge';
+import StocksInsights from './StocksInsights';
 import Token from './Token';
+import { useReport } from '../hooks/useReport';
 
 const moodLabels: Record<string, string> = {
   'Extreme Fear': 'Ekstrem frygt', Fear: 'Frygt', Neutral: 'Neutral', Greed: 'Grådighed', 'Extreme Greed': 'Ekstrem grådighed',
 };
-
-function useReport<T>(name: string, load: () => Promise<T>, initial: T) {
-  const key = `tradepulse-insight-${name}`;
-  const [report, setReport] = useState(() => {
-    const fallback = { data: initial, at: snapshot.asOf };
-    const local = readSaved(key, fallback);
-    return local?.at > fallback.at && Array.isArray(local.data) && local.data.length ? local : fallback;
-  });
-  const [cached, setCached] = useState(true);
-  useEffect(() => {
-    let disposed = false;
-    const refresh = async () => {
-      try {
-        const result = { at: Date.now(), data: await load() };
-        if (disposed) return;
-        setReport(result);
-        setCached(false);
-        save(key, result);
-      } catch {
-        if (!disposed) setCached(true);
-      }
-    };
-    const start = window.setTimeout(refresh, 10);
-    const timer = window.setInterval(refresh, 900_000);
-    return () => {
-      disposed = true;
-      window.clearTimeout(start);
-      window.clearInterval(timer);
-    };
-  }, [key, load]);
-  return { ...report, cached };
-}
 
 const shortDate = (date: string) => new Date(date).toLocaleDateString('da-DK', {
   day: 'numeric', month: 'short', timeZone: 'UTC',
@@ -61,26 +31,6 @@ function Flow({ value }: { value: number | null }) {
     <span className={`flow-number ${shade(value)}`} title={`${formatPrice(value, 0)} USD`}>
       {value > 0 ? '+' : value < 0 ? '−' : ''}${formatPrice(size / divisor, unit === 'B' ? 2 : unit ? 1 : 0)}{unit}
     </span>
-  );
-}
-
-function Gauge({ value, label }: { value: number; label: string }) {
-  const segments = ['#ff5a63', '#ff9451', '#ffd054', '#adc957', '#24ce95'];
-  const angle = (index: number) => Math.PI * index / 100;
-  const point = (i: number) => `${88 - 72 * Math.cos(angle(i))} ${84 - 72 * Math.sin(angle(i))}`;
-  return (
-    <div className="mood-gauge" aria-label={`${value} af 100, ${label}`}>
-      <svg viewBox="0 0 176 95" role="img" aria-hidden="true">
-        {segments.map((color, i) => <path key={color} d={`M${point(i * 20 + 1)} A72 72 0 0 1 ${point(i * 20 + 19)}`}
-          stroke={color} strokeWidth="11.5" fill="none" />)}
-        <g className="gauge-needle" style={{ transform: `rotate(${1.8 * value}deg)` }}>
-          <circle cx="16" cy="84" r="8.5" fill="#11151e" />
-          <circle cx="16" cy="84" r="6.6" fill="white" />
-        </g>
-      </svg>
-      <strong>{value}</strong>
-      <span style={{ color: value < 25 ? segments[0] : value < 46 ? segments[1] : value <= 54 ? segments[2] : segments[4] }}>{label}</span>
-    </div>
   );
 }
 
@@ -123,6 +73,7 @@ export default function MarketInsights({ markets, funding, fundingAt }: Props) {
   const reports = useReport<Session[]>('etfs', fetchSessions, snapshot.sessions);
   const ranking = useReport('ranking', fetchRanking, snapshot.ranking);
   const [detail, setDetail] = useState<Detail | null>(null);
+  const [marketView, setMarketView] = useState<'krypto' | 'aktier'>('krypto');
   const [hours, setHours] = useState(8);
   const flows = useMemo(() => summarizeFlows(reports.data), [reports.data]);
   const basket = useMemo(() => selectAltcoins(ranking.data, markets), [markets, ranking.data]);
@@ -139,7 +90,33 @@ export default function MarketInsights({ markets, funding, fundingAt }: Props) {
   );
 
   return (
-    <section aria-label="Markedsoversigt" className="insights">
+    <section aria-label="Markedsoversigt" className="insights-shell">
+      <div className="insights-switch">
+        <div className="scope-switch" role="group" aria-label="Markedsgruppe">
+          <button
+            type="button"
+            className={marketView === 'krypto' ? 'is-active' : ''}
+            aria-pressed={marketView === 'krypto'}
+            onClick={() => { setMarketView('krypto'); setDetail(null); }}
+          >
+            Krypto
+          </button>
+          <button
+            type="button"
+            className={marketView === 'aktier' ? 'is-active' : ''}
+            aria-pressed={marketView === 'aktier'}
+            onClick={() => { setMarketView('aktier'); setDetail(null); }}
+          >
+            Aktier
+          </button>
+        </div>
+        <span className="insights-switch-note">
+          {marketView === 'krypto' ? 'Stemning, ETF-flow og funding' : 'CNN-indeks og US gældsur'}
+        </span>
+      </div>
+      <div className="insights">
+      {marketView === 'krypto' ? (
+      <>
       <div className="insight sentiment">
         <div className="insight-header">{heading('mood', mood.cached)}</div>
         <button className="flex flex-1 items-center justify-center" onClick={() => setDetail('mood')} aria-label="Vis Fear & Greed-indeks for den seneste uge">
@@ -241,6 +218,11 @@ export default function MarketInsights({ markets, funding, fundingAt }: Props) {
           )}
         </Dialog>
       )}
+      </>
+      ) : (
+        <StocksInsights />
+      )}
+      </div>
     </section>
   );
 }

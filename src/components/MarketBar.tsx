@@ -1,7 +1,9 @@
+import type { ReactNode } from 'react';
 import { ChevronDown, TrendingDown, TrendingUp } from 'lucide-react';
 import { marketTypeLabel, type MarketInfo, type PremiumIndex, type Ticker24h } from '../lib/aster';
 import { formatChange, formatCountdown, formatFunding, formatPrice, formatUsdShort } from '../lib/format';
 import snapshot from '../data/snapshot.json';
+import FundingHover from './FundingHover';
 import Token from './Token';
 
 interface Props {
@@ -13,7 +15,7 @@ interface Props {
   now: number;
 }
 
-function Stat({ title, value, className = '', help }: { title: string; value: string; className?: string; help?: string }) {
+function Stat({ title, value, className = '', help }: { title: string; value: ReactNode; className?: string; help?: string }) {
   return <div className={`stat ${className}`} title={help}><dt>{title}</dt><dd>{value}</dd></div>;
 }
 
@@ -57,7 +59,15 @@ export default function MarketBar({ market: m, ticker, premium, openInterestUsd,
         {m.marketType === 'futures' && (
           <>
             <Stat title={premium?.fundingIntervalHours ? `Funding (${premium.fundingIntervalHours}t)` : 'Funding'}
-              value={premium ? formatFunding(premium.lastFundingRate) : '-'} className={premium && premium.lastFundingRate < 0 ? 'down' : 'up'}
+              value={premium
+                ? (
+                  <FundingHover rate={premium.lastFundingRate} intervalHours={premium.fundingIntervalHours || 8}
+                    nextFundingTime={premium.nextFundingTime} now={now}>
+                    {formatFunding(premium.lastFundingRate)}
+                  </FundingHover>
+                )
+                : '-'}
+              className={premium && premium.lastFundingRate < 0 ? 'down' : 'up'}
               help={premium && premium.nextFundingTime > now ? `Næste funding om ${formatCountdown(premium.nextFundingTime, now)}` : undefined} />
             <Stat title="Open interest" className="stat-interest" value={openInterestUsd ? formatUsdShort(openInterestUsd).replace('.', ',') : '-'} />
           </>

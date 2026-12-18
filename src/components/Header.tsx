@@ -1,12 +1,6 @@
-import { Bell, PanelRight, Search, Trophy, UserRound, Wallet } from 'lucide-react';
-import { isExternalType, type MarketType } from '../lib/aster';
-import { asOf, dateTime } from '../lib/cache';
+import { Bell, MessageSquare, PanelRight, Search, Trophy, UserRound, Wallet } from 'lucide-react';
 
 interface Props {
-  stream: { futures: boolean; spot: boolean };
-  quotesAt: { futures: number; spot: number };
-  currentType: MarketType;
-  now: number;
   alertCount: number;
   paperCount: number;
   paperOpen: boolean;
@@ -19,22 +13,13 @@ interface Props {
   onOpenAlerts: () => void;
   onOpenAccount: () => void;
   onOpenLeague: () => void;
+  onOpenChat: () => void;
 }
 
 export default function Header({
-  stream, quotesAt, currentType, now, alertCount, paperCount, paperOpen, watchlistOpen, accountName, accountColor,
-  onToggleWatchlist, onOpenMarketBrowser, onOpenPaper, onOpenAlerts, onOpenAccount, onOpenLeague,
+  alertCount, paperCount, paperOpen, watchlistOpen, accountName, accountColor,
+  onToggleWatchlist, onOpenMarketBrowser, onOpenPaper, onOpenAlerts, onOpenAccount, onOpenLeague, onOpenChat,
 }: Props) {
-  const external = isExternalType(currentType);
-  function stateOf(type: 'futures' | 'spot') {
-    if (stream[type]) return 'Live';
-    if (now - quotesAt[type] < 60_000) return 'REST';
-    return 'Gemt';
-  }
-  const status = external ? 'Live' : stateOf(currentType === 'spot' ? 'spot' : 'futures');
-  const feedTitle = external
-    ? 'Aktier og valuta kommer fra TradingView Scanner og kan være forsinket'
-    : `Futures: ${stateOf('futures')} · Spot: ${stateOf('spot')} · Senest hentet: ${dateTime(quotesAt[currentType === 'spot' ? 'spot' : 'futures'] || asOf)}`;
   return (
     <header className="app-header">
       <h1 className="brand" aria-label="TradePulse">
@@ -50,10 +35,11 @@ export default function Header({
         <kbd>{/Mac/.test(navigator.platform) ? 'Cmd' : 'Ctrl'} K</kbd>
       </button>
       <div className="header-right">
-        <span className={`feed ${status === 'Live' ? 'live' : ''}`} title={feedTitle}>
-          <i />
-          {external ? 'TradingView' : 'Aster DEX'} <span>{status}</span>
-        </span>
+        {/* Chat-knappen i topbaren (deler status med de andre værktøjer). */}
+        <button className="nav-tool chat" onClick={onOpenChat} title="Fælles chat for logget-ind brugere" aria-label="Åbn chat">
+          <MessageSquare size={17} />
+          <span>Chat</span>
+        </button>
         <span className="nav-divider" />
         <button className={`nav-tool ${paperOpen ? 'is-open' : ''}`} onClick={onOpenPaper} title="Paper trading" aria-label="Paper trading" aria-pressed={paperOpen}>
           <Wallet size={18} />

@@ -16,6 +16,7 @@ import ArbitrageScanner from './components/ArbitrageScanner';
 import ArbitrageBotPanel from './components/ArbitrageBotPanel';
 import AccountHub from './components/AccountHub';
 import PnlCards, { type PnlCardFocus } from './components/PnlCards';
+import ChatPanel from './components/ChatPanel';
 import Toasts, { type Toast } from './components/Toasts';
 import { DEFAULT_MARKET, parseMarketId, type Kline, type Ticker24h } from './lib/aster';
 import type { DrawingTool } from './lib/drawings';
@@ -70,6 +71,7 @@ export default function App() {
   const [paperTabReq, setPaperTabReq] = useState<{ tab: PaperTab; seq: number } | null>(null);
   const [cardsOpen, setCardsOpen] = useState(false);
   const [cardFocus, setCardFocus] = useState<PnlCardFocus | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
   const [hub, setHub] = useState<'konto' | 'liga' | null>(null);
   const [badgeTab, setBottomTab] = usePreference<BottomTab>('tradepulse-bottom-tab-v1', 'handel');
   const bottomTab: BottomTab = BOTTOM_TABS.includes(badgeTab) ? badgeTab : 'handel';
@@ -429,10 +431,6 @@ export default function App() {
     <div className={`terminal ${focus ? 'focus-mode' : ''}`}>
       {!focus && (
         <Header
-          stream={stream}
-          currentType={market.marketType}
-          quotesAt={quotesAt}
-          now={now}
           alertCount={alerts.filter(a => !a.triggered).length}
           paperCount={openPaperItems}
           paperOpen={paperOpen}
@@ -445,6 +443,7 @@ export default function App() {
           onOpenMarketBrowser={() => setBrowserOpen(true)}
           onOpenAccount={() => setHub('konto')}
           onOpenLeague={() => setHub(user ? 'liga' : 'konto')}
+          onOpenChat={() => setChatOpen(true)}
         />
       )}
       <div className="workspace">
@@ -616,7 +615,9 @@ export default function App() {
           selectedId={market.id}
           onSelect={setSelectedId}
           favorites={favorites}
+          favoriteOrder={favoriteIds}
           onToggleFavorite={toggleFavorite}
+          onReorderFavorites={setFavoriteIds}
           open={listVisible && !focus}
           mobileOpen={mobileOpen}
           onCloseMobile={() => setMobileOpen(false)}
@@ -717,6 +718,16 @@ export default function App() {
           onUpdateStops={updateStopsChecked}
           onSelectMarket={focusTradeOnChart}
           onClose={() => { setCardsOpen(false); setCardFocus(null); }}
+        />
+      )}
+      {chatOpen && (
+        <ChatPanel
+          user={user}
+          account={activePaper.account}
+          marks={activePaper.marks}
+          accountLabel={activeAccountLabel}
+          onOpenAuth={() => { setChatOpen(false); setHub('konto'); }}
+          onClose={() => setChatOpen(false)}
         />
       )}
       <Toasts toasts={toasts} onDismiss={dismissToast} />

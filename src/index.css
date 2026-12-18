@@ -128,14 +128,9 @@ select option { background: #171c25; color: #e8edf5; }
 .global-search { width: clamp(240px, 21vw, 330px); margin-left: 1px; }
 .global-search:hover, .watch-search:hover { color: #d4dbe7; border-color: #424c5e; }
 .global-search kbd { margin-left: auto; font: 500 10px var(--font-sans); color: #9da8ba; border: 1px solid #363d4c; padding: 2px 5px; border-radius: 4px; }
-.header-right, .feed { display: flex; align-items: center; }
+.header-right { display: flex; align-items: center; }
 .header-right { margin-left: auto; gap: 12px; font-size: 13px; font-weight: 520; }
 .header-right .nav-divider { margin: 0 4px; height: 22px; }
-.feed { font-size: 12.5px; white-space: nowrap; gap: 7px; margin-right: 5px; color: #dfe5ef; }
-.feed i { width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent); margin-right: 2px; }
-.feed span { color: var(--color-accent); }
-.feed.live i { background: var(--color-positive); animation: live 2.8s infinite; }
-.feed.live span { color: var(--color-positive); }
 .nav-tool { color: #c3ccdc; padding: 7px 9px; gap: 8px; border-radius: 7px; line-height: 18px; }
 .nav-tool.alarms { border: 1px solid #323b49; color: #e6ebf3; padding-inline: 13px; position: relative; }
 .alarms b { font-size: 10px; min-width: 17px; padding: 0 2px; border-radius: 10px; color: black; background: var(--color-accent); }
@@ -332,7 +327,7 @@ select option { background: #171c25; color: #e8edf5; }
   .header-right { gap: 6px; }
 }
 @media (max-width: 865px) {
-  .nav-tool > span, .feed span, .nav-divider + .nav-tool > span { display: none; }
+  .nav-tool > span, .nav-divider + .nav-tool > span { display: none; }
   .nav-tool.alarms { padding-inline: 8px; }
   .credits { font-size: 10px; gap: 5px; }
   .statusbar { padding-inline: 13px; }
@@ -346,7 +341,7 @@ select option { background: #171c25; color: #e8edf5; }
   .brand svg { width: 28px; height: 28px; }
   .brand > span { font-size: 18.5px; letter-spacing: -.7px; }
   .global-search { justify-content: center; color: var(--secondary); width: 32px; padding: 0; border: 0; background: none; }
-  .global-search span, .global-search kbd, .header-right > .nav-divider, .feed { display: none; }
+  .global-search span, .global-search kbd, .header-right > .nav-divider { display: none; }
   .header-right { margin-left: 0; gap: 4px; }
   .nav-tool, .nav-tool.alarms { width: 34px; padding-inline: 0; border: 0; }
   .alarms b { position: absolute; top: -2px; right: -2px; line-height: 15px; min-width: 15px; }
