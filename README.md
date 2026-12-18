@@ -26,6 +26,12 @@ Hvert aktiv har en fælles nøgle (f.eks. `stock:NOVO-B` eller `crypto:BTC`). Wa
 
 Aktier og valuta har dagskurser i det medfølgende datasæt (kun 1d og 1w i grafen); seneste kurs opdateres live fra TradingView Scanner cirka hvert ottende sekund og kan være forsinket. Der er ingen historisk intradagdata for disse markeder, og heatmap (likvidationer) og funding er kun tilgængelige for Aster-futures.
 
+## Watchlist: favoritter og grupper
+
+Favoritter følger nu din egen rækkefølge: under **Favoritter** med sorteringen **Senest opdateret** kan rækker trækkes op og ned med håndtaget til venstre. Stjernen føjer stadig til favoritter, men rykker ikke på rækkefølgen.
+
+I filter-popoveren kan du oprette egne **grupper** med navn og farve og tildele markeder til dem via prikken i hver række. En valgt gruppe filtrerer listen, og gruppens farve vises som kant på rækken. Grupperne gemmes lokalt i browseren sammen med tildelingerne.
+
 ## Paper trading
 
 Knappen **Paper trading** åbner et panel til højre. Øvekontoen har sin egen startkapital og sine egne gebyrer. For krypto og tokeniserede aktiver fyldes markedsordrer mod Asters ordrebog niveau for niveau med slippage. For eksterne aktier og valuta bruges den aktuelle bid/ask med et lille spreadtillæg, da der ikke findes en Aster-ordrebog.
@@ -77,6 +83,7 @@ Pilene gælder både åbne positioner og afsluttede handler i den aktive konto (
 - Dit kort skrives til dokumentet `leagueCards/{sæson}:{bruger-id}` med `season`, `username`, formue, åbne positioner og de seneste 200 handler. Det publiceres ca. 1,2 s efter en ny handel/lukning og ellers hvert minut (formue).
 - Alle abonnerer med en forespørgsel på `season`, så stilling og handelsliste i **Konto & Liga** opdateres live. Feltet `updatedAt` bruges ikke til forespørgslen, så der kræves ingen sammensat index.
 - Kort valideres med `sanitizeCard` før visning; ukendte og ugyldige felter kasseres.
+- Chatten bruger kollektionen `chatMessages` (se **Fælles chat** nedenfor); hvert dokument valideres med `sanitizeMessage` før visning — tekst, vedhæftet tekstfil og PnL-kort renses, og tomme beskeder kasseres.
 
 Firestore skal tillade læsning og skrivning af `leagueCards`. Medlemmernes egne dokumenter skrives uden login, så reglerne skal være åbne for denne samling, f.eks.:
 
@@ -87,11 +94,14 @@ service cloud.firestore {
     match /leagueCards/{doc} {
       allow read, write: if true;
     }
+    match /chatMessages/{doc} {
+      allow read, write: if true;
+    }
   }
 }
 ```
 
-Dataene er selvrapporterede papirhandler — åbne regler er acceptable her, men de må ikke udvides til andre samlinger. Fejler reglerne eller netværket, vises en fejlbesked i Liga-fanen, og appen fortsætter med lokal lagring og manuel kortudveksling.
+Dataene er selvrapporterede papirhandler — åbne regler er acceptable her, men de må ikke udvides til andre samlinger. Chatten styres af en lokal profil i appen (der er ikke nogen Firebase Auth-session), så `chatMessages` tillægges samme åbne regler; beskederne er selvrapporterede og renses med `sanitizeMessage` før visning. Kommer Firebase Auth på, kan reglen strammes til `allow read, write: if request.auth != null;`. Fejler reglerne eller netværket, vises en fejlbesked i Liga-fanen, og appen fortsætter med lokal lagring og manuel kortudveksling.
 
 ## Indikatorer og Pine Script
 
@@ -134,9 +144,23 @@ Botten er beregnet til paper-handel. Der sendes aldrig ordrer til en rigtig bør
 
 Knappen **PnL-kort** i journalen åbner en oversigt med et kort for hver åben position og hver afsluttet handel. Kortene har en illustration (tyr for longs, bjørn for shorts) og viser afkast på margin, PnL i USD, ind- og udgangskurs, gebyrer, funding, varighed og for åbne positioner også likvideringsafstand. Farverne på kortrammen følger long/short og gevinst/tab. Illustrationerne er dekorative og genereret til formålet.
 
+## Fælles chat
+
+Knappen **Chat** i topbaren åbner den fælles chat for logget-ind brugere; uden profil vises en log-ind-knap. I chatten kan man:
+
+- skrive beskeder (Enter sender, Shift+Enter giver nyt linje),
+- vedhæfte et **PnL-kort** fra øve- eller ligakontoen (åbne positioner og seneste lukkede handler) med side, gearing, indgang, PnL og afkast,
+- vedhæfte en **tekstfil** (`.pine`, `.txt`, `.md`, maks 200 KB) eller trykke **Mit script** for at vedhæfte det Pine-script, der er gemt i browseren.
+
+Chatten abonnerer live på de seneste 100 beskeder i Firestore-samlingen `chatMessages` og viser beskederne ældst øverst. Filer kan læses i chatten og hentes lokalt. Se reglerne under **Firebase-deling af liga-trades**.
+
 ## Bundpanelet
 
-Under grafen er der tre faner: **Handel & historik** (standard), **Marked** med Fear & Greed, ETF-flow og funding samt **Pine Script**. Fanen huskes i browseren.
+Under grafen er der seks faner: **Handel & historik** (standard), **Marked**, **Pine Script**, **Funding rates**, **FR Arbitrage** og **Arb-bot**. Fanen huskes i browseren.
+
+**Marked** skifter mellem **Krypto** og **Aktier**. Krypto viser Fear & Greed (Alternative.me), Bitcoin ETF-flow og funding-sammenligning. Aktier viser CNN Fear & Greed-indeks med historik og forrige 1 dage/7 dage/1 måned/1 år, samt et levende gældsur med samme tal som usdebtclock.org: total gæld, pr. borger, pr. skatteyder, befolkning, stigning pr. dag og pr. sekund. Gældsuret bygges på US Treasuries officielle "Debt to the Penny"-serie (den samme kilde, som usdebtclock.org spejler) og tæller videre mellem de daglige opdateringer ud fra seneste kendte døgnstigning. CNN hentes fra graphdata-feedet med 15 min. cache og fallback til et dagligt snapshot.
+
+I **Funding rates**-oversigten viser hver rate ved hover, hvem der betaler hvem (f.eks. "lang betaler kort"), og hvad den akkumulerede bliver over næste afregning, 1 dag, 1 uge, 1 måned og 1 år ved nuværende APR. Det samme gælder funding-raten i topbjælken.
 
 ## Kilder
 
@@ -146,6 +170,8 @@ Under grafen er der tre faner: **Handel & historik** (standard), **Marked** med 
 - [The Commoner Bitcoin ETF Tracker by TFTC](https://www.tftc.io/bitcoin-etf-flows) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). Data provided by SoSoValue. ETF-tal rapporteres pr. amerikansk handelsdag; ind- og udstrømning summerer positive og negative dagsflow pr. fond. Manglende tal vises som streg.
 - [CoinGecko](https://www.coingecko.com/) for markedsværdirangering og tokenbilleder.
 - [Frankfurter](https://frankfurter.dev/) (ECB) for USD/DKK.
+- [CNN Fear & Greed](https://www.cnn.com/markets/fear-and-greed) for aktie-indekset, hentet fra CNNs graphdata-feed (15 min. cache; fallback er et dagligt snapshot fra GitHub).
+- [US Treasury Fiscal Data — Debt to the Penny](https://fiscaldata.treasury.gov/datasets/debt-to-the-penny/) for gældsuret. [usdebtclock.org](https://usdebtclock.org/) er spejlkilde for ankre (befolkning og skatteydere) og metode, men hentes ikke af appen.
 - Tokenikoner fra Cryptocurrency Icons (CC0).
 
 TradingView Lightweight Charts™. Copyright (c) 2025 [TradingView, Inc.](https://www.tradingview.com/).

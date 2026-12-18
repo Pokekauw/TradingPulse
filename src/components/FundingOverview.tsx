@@ -4,6 +4,7 @@ import type { MarketInfo, PremiumIndex, Ticker24h } from '../lib/aster';
 import { DEX_META, type ArbDex, type DexListing } from '../lib/arbitrage';
 import { formatCompact, formatCountdown, formatFunding, formatPrice, formatPriceSmart } from '../lib/format';
 import { cn } from '../utils/cn';
+import FundingHover from './FundingHover';
 import Token from './Token';
 
 interface Props {
@@ -302,7 +303,9 @@ export default function FundingOverview({
                         <td className="num muted">{r.intervalHours}t</td>
                         <td className="num fr-bar-cell">
                           <span className="fr-bar is-pos" style={{ width: `${pctW}%` }} />
-                          <b className={rateTone(val)}>{fmtRate(val, horizon)}</b>
+                          <FundingHover rate={r.settlementRate} intervalHours={r.intervalHours} nextFundingTime={r.nextFundingTime} now={now}>
+                            <b className={rateTone(val)}>{fmtRate(val, horizon)}</b>
+                          </FundingHover>
                         </td>
                         <td className={cn('num', rateTone(r.aprPct))}>{fmtRate(r.aprPct / 100, 'apr')}</td>
                         <td className="num muted">{r.nextFundingTime ? formatCountdown(r.nextFundingTime, now).slice(0, 5) : '-'}</td>
@@ -334,7 +337,9 @@ export default function FundingOverview({
                         <td className="num muted">{r.intervalHours}t</td>
                         <td className="num fr-bar-cell">
                           <span className="fr-bar is-neg" style={{ width: `${pctW}%` }} />
-                          <b className={rateTone(val)}>{fmtRate(val, horizon)}</b>
+                          <FundingHover rate={r.settlementRate} intervalHours={r.intervalHours} nextFundingTime={r.nextFundingTime} now={now}>
+                            <b className={rateTone(val)}>{fmtRate(val, horizon)}</b>
+                          </FundingHover>
                         </td>
                         <td className={cn('num', rateTone(r.aprPct))}>{fmtRate(r.aprPct / 100, 'apr')}</td>
                         <td className="num muted">{r.nextFundingTime ? formatCountdown(r.nextFundingTime, now).slice(0, 5) : '-'}</td>
@@ -375,7 +380,11 @@ export default function FundingOverview({
                     <td><span className={cn('dex-pill', `is-${r.dex}`)}>{DEX_META[r.dex].name}</span></td>
                     <td className="num muted">{r.intervalHours}t</td>
                     <td className={cn('num', rateTone(r.settlementRate))}>{formatFunding(r.settlementRate)}</td>
-                    <td className={cn('num font-semibold', rateTone(val))}>{fmtRate(val, horizon)}</td>
+                    <td className={cn('num font-semibold', rateTone(val))}>
+                      <FundingHover rate={r.settlementRate} intervalHours={r.intervalHours} nextFundingTime={r.nextFundingTime} now={now}>
+                        {fmtRate(val, horizon)}
+                      </FundingHover>
+                    </td>
                     <td className={cn('num', rateTone(r.aprPct))}>{fmtRate(r.aprPct / 100, 'apr')}</td>
                     <td className="num">{r.markPrice > 0 ? formatPriceSmart(r.markPrice) : '-'}</td>
                     <td className="num muted">{r.volume24hUsd > 0 ? `$${formatCompact(r.volume24hUsd)}` : '-'}</td>
