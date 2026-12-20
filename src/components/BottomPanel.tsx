@@ -24,8 +24,9 @@ import { cn } from '../utils/cn';
 import type { PaperTab } from './PaperDock';
 import type { PnlCardFocus } from './PnlCards';
 import PinePanel, { type PinePanelProps } from './PinePanel';
+import VipPanel from './VipPanel';
 
-export type BottomTab = 'handel' | 'marked' | 'pine' | 'funding' | 'arbitrage' | 'arbbot';
+export type BottomTab = 'handel' | 'marked' | 'pine' | 'funding' | 'arbitrage' | 'arbbot' | 'vip';
 
 const TABS: { id: BottomTab; label: string; short?: string; icon: ReactNode }[] = [
   { id: 'handel', label: 'Handel & historik', short: 'Handel', icon: <History size={15} /> },
@@ -34,6 +35,7 @@ const TABS: { id: BottomTab; label: string; short?: string; icon: ReactNode }[] 
   { id: 'funding', label: 'Funding rates', short: 'Funding', icon: <Percent size={14} /> },
   { id: 'arbitrage', label: 'FR Arbitrage', short: 'Arbitrage', icon: <Radar size={14} /> },
   { id: 'arbbot', label: 'Arb-bot', icon: <Bot size={14} /> },
+  { id: 'vip', label: 'VIP', icon: <Sparkles size={14} /> },
 ];
 
 const signed = (v: number, d = 2) => `${v >= 0 ? '+' : '−'}${formatPrice(Math.abs(v), d)}`;
@@ -409,6 +411,7 @@ export default function BottomPanel(props: Props) {
         {tab === 'funding' && props.fundingView}
         {tab === 'arbitrage' && props.arbitrageView}
         {tab === 'arbbot' && props.arbBotView}
+        {tab === 'vip' && <VipPanel />}
       </div>
     </section>
   );
