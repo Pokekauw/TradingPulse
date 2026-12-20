@@ -44,7 +44,7 @@ const EXTERNAL_INTERVALS = ['1d', '1w'];
 const shortcuts: Record<string, DrawingTool> = {
   v: 'select', t: 'trendline', h: 'hline', r: 'rect', f: 'fib', l: 'long', s: 'short', x: 'text', b: 'brush', m: 'measure',
 };
-const BOTTOM_TABS: BottomTab[] = ['handel', 'marked', 'pine', 'funding', 'arbitrage', 'arbbot'];
+const BOTTOM_TABS: BottomTab[] = ['handel', 'marked', 'pine', 'funding', 'arbitrage', 'arbbot', 'vip'];
 
 export default function App() {
   const [selectedId, setSelectedId] = usePreference('tradepulse-selected-v1', DEFAULT_MARKET.id);
